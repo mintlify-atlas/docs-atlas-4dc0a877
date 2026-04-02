@@ -1,0 +1,171 @@
+---
+title: "Worktree"
+description: "Working tree access, checkout, and worktree management."
+---
+
+A worktree is the directory containing checked-out files. In `gix`, the main worktree and any linked worktrees are accessible via the `Repository` API. Bare repositories have no main worktree, but may have linked worktrees.
+
+---
+
+## Main worktree access
+
+### `repo.worktree()` → `Option<Worktree<'_>>`
+
+Returns the current worktree as a `Worktree` handle, or `None` if the repository is bare.
+
+```rust
+if let Some(wt) = repo.worktree() {
+    println!("worktree at {}", wt.path().display());
+}
+```
+
+`Worktree` is a lightweight proxy holding the parent `Repository` and the root path. Use it to validate the working tree's state.
+
+### `repo.workdir()` → `Option<&Path>`
+
+Returns the path to the worktree root directly, without constructing a `Worktree` handle.
+
+```rust
+let root = repo.workdir().expect("not a bare repo");
+println!("files live at {}", root.display());
+```
+
+### `repo.workdir_path(rela_path)` → `Option<PathBuf>`
+
+Joins a relative path with the worktree root and returns the absolute path, or `None` for bare repos.
+
+```rust
+let path = repo
+    .workdir_path("src/main.rs")
+    .expect("not a bare repo");
+
+println!("absolute path: {}", path.display());
+if path.exists() {
+    println!("file is checked out");
+}
+```
+
+---
+
+## Linked worktrees
+
+Git supports multiple linked worktrees attached to one repository (created by `git worktree add`).
+
+### `repo.worktrees()` → `io::Result<Vec<worktree::Proxy<'_>>>`
+
+Returns all **linked** worktrees sorted by their private git dir path. The main worktree is **not** included.
+
+```rust
+let linked = repo.worktrees()?;
+println!("{} linked worktrees", linked.len());
+
+for wt in &linked {
+    println!("  git dir: {}", wt.git_dir.display());
+}
+```
+
+Each `worktree::Proxy` is a lightweight handle that needs further processing (e.g. `wt.into_repo()`) to become a full `Repository`.
+
+### `repo.worktree_proxy_by_id(id)` → `Option<worktree::Proxy<'_>>`
+
+Returns the linked worktree identified by `id` (the subdirectory name under `.git/worktrees/`), if it exists.
+
+### `repo.main_repo()` → `Result<Repository>`
+
+When called on a linked worktree repository, returns the main repository. Safe to call on the main repo itself (returns an equivalent repo).
+
+---
+
+## Index (staging area)
+
+The index, stored at `.git/index`, is the staging area that tracks the next commit.
+
+### `repo.index()` → `Result<worktree::Index>`
+
+Returns a shared, auto-refreshing snapshot of the index. Automatically re-reads from disk when the file has changed since the last access.
+
+```rust
+let index = repo.index()?;
+println!("{} staged entries", index.entries().len());
+
+for entry in index.entries() {
+    println!("  {} {:?}", entry.path(&index), entry.mode);
+}
+```
+
+### `repo.open_index()` → `Result<gix_index::File>`
+
+Opens and fully decodes the index file on every call. Use this when you need an independent, owned copy.
+
+### `repo.try_index()` → `Result<Option<worktree::Index>>`
+
+Like `index()`, but returns `None` instead of an error when the index file does not exist (e.g. in a freshly initialized repository with no commits).
+
+### `repo.index_or_empty()` → `Result<worktree::Index>`
+
+Returns the shared index, or an empty in-memory index when no index file exists. Useful for unborn repositories.
+
+### `repo.index_or_load_from_head()` → `Result<IndexPersistedOrInMemory>`
+
+Returns the persisted index if available, or generates a temporary in-memory index from `HEAD^{tree}`. Useful for bare repositories or repositories missing an index file.
+
+```rust
+let index = repo.index_or_load_from_head()?;
+println!("{} entries (from disk or HEAD)", index.entries().len());
+```
+
+### `repo.index_from_tree(tree_id)` → `Result<gix_index::File>`
+
+Generates a fresh in-memory index by recursively traversing the given tree. Expensive — avoid calling in tight loops.
+
+---
+
+## Worktree streams and archives
+
+These methods require the `worktree-stream` or `worktree-archive` feature flags respectively.
+
+### `repo.worktree_stream(id)` → `Result<(Stream, gix_index::File)>`
+
+Given a tree object id, produces a stream of worktree entries exactly as they would appear after checkout (with filters such as `.gitattributes` line endings and smudge filters applied). The `export-ignore` attribute is respected.
+
+```rust
+#[cfg(feature = "worktree-stream")]
+{
+    let tree_id = repo.head_tree_id()?;
+    let (stream, _index) = repo.worktree_stream(tree_id)?;
+    // `stream` implements Iterator<Item = gix_worktree_stream::Entry>
+}
+```
+
+### `repo.worktree_archive(stream, out, blobs, should_interrupt, options)` → `Result<()>`
+
+Writes all entries from a `worktree_stream` into an archive format (tar, zip, etc.) via `gix_archive::Options`. Wrap `out` in a `BufWriter` for best performance.
+
+```rust
+#[cfg(feature = "worktree-archive")]
+{
+    use gix_archive::{Format, Options};
+
+    let tree_id = repo.head_tree_id()?;
+    let (stream, _index) = repo.worktree_stream(tree_id)?;
+
+    let out = std::fs::File::create("archive.tar")?;
+    let out = std::io::BufWriter::new(out);
+
+    repo.worktree_archive(
+        stream,
+        out,
+        gix::progress::Discard,
+        &std::sync::atomic::AtomicBool::new(false),
+        Options { format: Format::Tar, ..Default::default() },
+    )?;
+}
+```
+
+---
+
+## Low-level plumbing
+
+For checkout operations (writing the index contents to disk), `gix` delegates to the `gix-worktree-state` plumbing crate (`gix_worktree_state`). The `worktree-mutation` feature flag unlocks `repo.checkout(...)` for higher-level checkout support.
+
+The underlying index types (`gix_index::File`, `gix_index::State`, `gix_index::Entry`) live in the `gix::index` re-export when the `index` feature is enabled.

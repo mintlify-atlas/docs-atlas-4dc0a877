@@ -1,0 +1,63 @@
+---
+title: "Stability and versioning"
+description: "How gitoxide uses semver, stability tiers, and the MSRV policy."
+---
+
+All gitoxide crates follow [Semantic Versioning](https://semver.org). The project adds a tier system on top of semver to communicate how quickly breaking changes can arrive in different parts of the codebase.
+
+## Stability tiers
+
+The major version number of a crate tells you which tier it is in.
+
+| Tier | Who | Major version | Max breaking change frequency |
+|---|---|---|---|
+| **Tier 1** | Apps and application crates (`gix`, `gitoxide` binary) | ≥ 1 | Every 6 months |
+| **Tier 2** | Released plumbing crates | ≥ 1 | Every 4 weeks |
+| **Tier 3** | IDP (initial development phase) crates | 0.x | Each minor release |
+
+Examples:
+
+| Crate | Typical tier |
+|---|---|
+| `gix` (application crate) | Tier 1 |
+| `gix-odb`, `gix-ref`, `gix-pack` | Tier 2 |
+| `gix-transport`, `gix-config` (still 0.x) | Tier 3 |
+
+### Tier 1: apps and application crates
+
+Crates at major version ≥ 1 that form the user-facing surface (`gix`, `gitoxide`) accumulate breaking changes and release them at most every 6 months. If a second breaking change lands after the first, the release date is pushed out to ensure at least 3 months of testing for the combined change.
+
+Pre-releases use a `-alpha.X` suffix and are published at most every 4 weeks. Pin alpha dependencies with an exact version (`=<version>`) to avoid unexpected upgrades.
+
+### Tier 2: released plumbing crates
+
+Released plumbing crates (major version ≥ 1) accumulate breaking changes and release them at most every 4 weeks by bumping the major version. These crates must not expose types from Tier 3 (0.x) crates in their public API.
+
+### Tier 3: IDP crates
+
+Crates in initial development carry major version 0. Each breaking change may immediately follow a minor version bump. Treat these as unstable until they reach 1.0.
+
+## Transitioning from Tier 3 to Tier 2
+
+A crate graduates from 0.x to 1.x when:
+
+- All items in its `"<crate-name> towards 1.0"` tracking issue are resolved.
+- The relevant section of `crate-status.md` has all required checkboxes ticked.
+- The crate fulfills its intended purpose well enough for production use.
+- Dependent workspace crates also fulfill their purposes and hide lower-tier types from their public APIs.
+
+## MSRV policy
+
+`gix` and all of its dependencies maintain a declared Minimum Supported Rust Version (currently **Rust 1.82**), validated by CI.
+
+**Bumping the MSRV is not considered a breaking change** in gitoxide. If you have specific MSRV requirements, open an issue to discuss whether a lower bound can be maintained.
+
+All other crates in the workspace default to the latest stable Rust unless otherwise noted.
+
+## Breaking change process
+
+All breaking changes must be introduced via a pull request. This requirement applies to all tiers and ensures that changes are visible, reviewable, and accounted for in the release schedule.
+
+## Further reading
+
+See [`STABILITY.md`](https://github.com/GitoxideLabs/gitoxide/blob/main/STABILITY.md) in the gitoxide repository for the authoritative and most up-to-date version of this policy.

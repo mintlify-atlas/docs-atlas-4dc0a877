@@ -1,0 +1,103 @@
+---
+title: "Architecture"
+description: "How gitoxide is structured: the gix application crate and its gix-* plumbing crates."
+---
+
+gitoxide is a pure-Rust implementation of git organized into two distinct layers: a high-level application crate (`gix`) and a collection of focused plumbing crates (`gix-*`). This separation keeps individual crates small, independently versioned, and usable on their own.
+
+## Two-layer design
+
+```
+┌─────────────────────────────────────────────┐
+│  Your application                           │
+│                                             │
+│    use gix;                                 │
+└────────────────┬────────────────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────────────────┐
+│  gix  (application crate)                  │
+│  – Repository, Object, Reference, etc.      │
+│  – re-exports plumbing crates               │
+└────────────────┬────────────────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────────────────┐
+│  gix-* plumbing crates                      │
+│  gix-hash  gix-object  gix-ref  gix-odb     │
+│  gix-pack  gix-config  gix-diff  …          │
+└─────────────────────────────────────────────┘
+```
+
+**`gix`** is the entry point for application development. It wires together all the plumbing crates into a coherent API centered on the [`Repository`](/concepts/repository-model) type.
+
+**`gix-*` plumbing crates** each own a single responsibility — parsing object data, reading pack files, resolving references, and so on. They can be used directly when you need low-level access or want to avoid pulling in the full `gix` dependency tree.
+
+## The `gitoxide-core` library
+
+The `gix` and `ein` CLI binaries are thin wrappers around `gitoxide-core`, a library crate that implements all command functionality. It is **not intended for application development** — use the `gix` crate instead. `gitoxide-core` itself depends on all `gix-*` crates.
+
+## Stability tiers
+
+All crates in the workspace are versioned with [semver](https://semver.org) and assigned to one of three stability tiers.
+
+<Note>
+Stability tiers control how frequently breaking changes can be released, not whether the crate is production-ready.
+</Note>
+
+### Tier 1 — released apps and application crates
+
+Released with a major version of 1 or above (e.g., `2.3.0+21.06`). Breaking changes may be collected and released no more than every **6 months**. Includes the `gix` and `ein` binaries plus `gitoxide-core`.
+
+### Tier 2 — released plumbing crates
+
+Released with a major version of 1 or above (e.g., `1.2.4`). Breaking changes may be released no more than every **4 weeks**. These crates may not expose types from unstable (Tier 3) crates in their public API. Includes foundation crates like `gix-lock` and `gix-tempfile`.
+
+### Tier 3 — initial development phase (IDP)
+
+Crates with a major version of 0 (e.g., `0.1.4`). Breaking changes may be released immediately after each change. Most `gix-*` plumbing crates are currently at this tier.
+
+The tier diagram from STABILITY.md shows how Tier 1 sits at the top consuming Tier 2 plumbing crates, which in turn may depend on other Tier 2 or Tier 3 crates.
+
+## Trust model
+
+`gix` uses an ownership-based trust model to prevent security issues when opening repositories owned by other users.
+
+When you open a repository, `gix` compares the repository's owner to the current process user. Repositories owned by the current user receive **full trust**; others receive **reduced trust**. The trust level affects which git configuration values are honored:
+
+- Paths to executables (e.g., credential helpers) are only used from fully trusted config.
+- Certain sensitive values are silently ignored from lower-trust sources.
+
+You can override the default trust level using [`open::Options`](https://docs.rs/gix/latest/gix/open/struct.Options.html):
+
+```rust
+let opts = gix::open::Options::default()
+    .with(gix::sec::Trust::Full);
+let repo = gix::open_opts("/path/to/repo", opts)?;
+```
+
+To make `gix` behave like `git` or `libgit2` (bail on untrusted repositories), use `open::Options::bail_if_untrusted()`.
+
+## Thread safety
+
+`Repository` is `Send` but **not** `Sync`. It is designed for single-threaded use or for being moved across threads.
+
+For multi-threaded scenarios, convert it to a `ThreadSafeRepository`:
+
+```rust
+let repo = gix::open("/path/to/repo")?;
+let ts_repo = repo.into_sync(); // ThreadSafeRepository: Send + Sync
+
+// In each thread, create a thread-local handle:
+let local_repo = ts_repo.to_thread_local();
+```
+
+`ThreadSafeRepository` holds shared ownership of the underlying object store and ref store. Each thread gets its own `Repository` handle via `to_thread_local()`, giving it a private buffer pool and object cache.
+
+<Note>
+`Send` requires the `parallel` feature flag. Without it (i.e., `default-features = false`), `Repository` is neither `Send` nor `Sync`.
+</Note>
+
+## Parallel execution
+
+The `gix-features` crate provides shared infrastructure for parallelism across the workspace. When the `parallel` feature is enabled, operations like pack traversal and index creation use all available cores. When disabled, the same API runs serially — making it straightforward to support both single- and multi-threaded environments from the same code.

@@ -1,0 +1,120 @@
+---
+title: "gix-config"
+description: "Standalone git configuration parsing with gix_config::File."
+---
+
+`gix-config` is a high-performance `git-config` file parser and editor. It exposes a `File` type for reading, writing, and serializing git configuration, as well as lower-level parsing through `parse::Events` for zero-copy access to the raw syntax.
+
+## When to use `gix_config` directly
+
+For most repository work, use `repo.config_snapshot()` — it returns a view of the merged configuration already loaded by `gix` in the correct precedence order.
+
+Use `gix_config` directly when you need to:
+
+- Parse or edit a standalone config file outside of a repository context.
+- Load only the global or system-level configuration.
+- Serialize changes back to a config file on disk.
+- Access configuration at a level of detail not exposed by the `gix` snapshot API.
+
+## Add to `Cargo.toml`
+
+```toml
+[dependencies]
+gix-config = "0.54"
+```
+
+## Parsing a single file
+
+`File::from_path_no_includes()` reads a config file without resolving any `[include]` or `[includeIf]` directives:
+
+```rust
+use gix_config::{File, Source};
+
+let config = File::from_path_no_includes("/path/to/.git/config", Source::Local)?;
+```
+
+To parse a string directly:
+
+```rust
+use std::str::FromStr;
+use gix_config::File;
+
+let config = File::from_str("[core]\n\teditor = vim\n\tbare = false\n")?;
+```
+
+## Loading global configuration
+
+`File::from_globals()` loads the git installation, system, and global (`~/.gitconfig` / `$XDG_CONFIG_HOME/git/config`) sources in precedence order, resolving `[include]` directives (but not `[includeIf]`, which requires a repository):
+
+```rust
+let config = gix_config::File::from_globals()?;
+```
+
+## Reading values
+
+Use typed accessor methods to read values. The section name and optional subsection are passed as separate arguments:
+
+```rust
+// Read a string value
+let editor = config.string_by("core", None, "editor")?;
+
+// Read a boolean
+let bare = config.boolean_by("core", None, "bare")??;
+
+// Read a raw value (returns bytes)
+let raw = config.raw_value("core.editor")?;
+```
+
+For multi-valued keys (e.g. `[remote "origin"]` with multiple `fetch` refspecs):
+
+```rust
+let fetch_specs = config.strings_by("remote", Some("origin".into()), "fetch")?;
+```
+
+## Setting values
+
+`set_raw_value()` mutates a key in the in-memory representation and returns the previous value:
+
+```rust
+let previous = config.set_raw_value(&"core.editor", "nvim")?.unwrap();
+```
+
+## Sections and subsections
+
+Iterate or look up sections directly:
+
+```rust
+// A section without a subsection: [core]
+let core = config.section("core", None)?;
+
+// A section with a subsection: [remote "origin"]
+let origin = config.section("remote", Some("origin".into()))?;
+```
+
+## The `Source` enum
+
+`Source` identifies where a configuration value came from and affects trust levels:
+
+| Variant | Meaning |
+|---|---|
+| `GitInstallation` | Config bundled with the git binary |
+| `System` | `/etc/gitconfig` or `GIT_CONFIG_SYSTEM` |
+| `Git` | `$XDG_CONFIG_HOME/git/config` |
+| `User` | `~/.gitconfig` |
+| `Local` | `.git/config` (repository-local) |
+| `Worktree` | `.git/config.worktree` |
+| `Env` | `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_*` environment variables |
+| `Cli` | Values passed via `-c key=value` on the command line |
+| `Api` | Values injected programmatically |
+
+## Serializing back to a string
+
+After making changes, serialize the in-memory `File` back to bytes:
+
+```rust
+let bytes: bstr::BString = config.to_bstring();
+```
+
+<Note>
+For most repository workflows, `repo.config_snapshot()` returns a merged, read-only view of all configuration in the correct precedence order. Use `gix_config::File` directly only when you need to read, write, or inspect configuration files in isolation.
+</Note>

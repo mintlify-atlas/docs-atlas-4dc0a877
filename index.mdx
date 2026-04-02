@@ -1,97 +1,73 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "gitoxide — Pure Rust Git"
+description: "A fast, correct, and idiomatic Rust implementation of Git. Use the `gix` crate to build Git-powered applications, or the `gix`/`ein` binaries as development tools."
 ---
 
-## Setting up
+gitoxide is a pure-Rust implementation of Git designed for developers who need to integrate Git functionality directly into their applications. The primary entry point is the [`gix`](https://crates.io/crates/gix) crate on crates.io, which provides a high-level `Repository` API backed by a suite of focused plumbing crates.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Add `gix` to your `Cargo.toml` and choose the right feature flags for your use case.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Open a repository, walk commits, and inspect objects in a few lines of Rust.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Core Concepts" icon="book" href="/concepts/architecture">
+    Understand the crate architecture, the Repository model, and the object database.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/repository">
+    Explore the full public API surface — Repository, objects, references, remotes, and more.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What you can build
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Clone & Fetch" icon="cloud-arrow-down" href="/guides/clone-fetch">
+    Clone repositories over HTTP, HTTPS, SSH, or the git protocol with full shallow-clone support.
+  </Card>
+  <Card title="Diff & Status" icon="arrows-left-right" href="/guides/diff-status">
+    Compare trees, detect renames and copies, and compute working-tree status.
+  </Card>
+  <Card title="Objects & References" icon="database" href="/guides/objects-refs">
+    Read and write commits, trees, blobs, and tags. Resolve revspecs and traverse history.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/guides/configuration">
+    Parse and query `git` configuration files including includes and platform defaults.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Why gitoxide
 
-## Need inspiration?
+<Note>
+  gitoxide targets correctness and performance first. The `max-pure` build requires only a Rust compiler — no C toolchain needed.
+</Note>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+- **Pure Rust** — no `libgit2`, no `OpenSSL` required (with `max-pure`)
+- **Fast** — parallel pack reading, MMAP-backed object access, and minimal allocations
+- **Safe** — Rust's type system prevents common Git implementation mistakes
+- **Modular** — use only the crates you need; each `gix-*` crate has a single responsibility
+- **Cross-platform** — Linux, macOS, and Windows are all tested on every CI run
+
+## Get started
+
+<Steps>
+  <Step title="Add gix to Cargo.toml">
+    ```toml Cargo.toml
+    [dependencies]
+    gix = "0.81"
+    ```
+  </Step>
+  <Step title="Open a repository">
+    ```rust main.rs
+    fn main() -> Result<(), Box<dyn std::error::Error>> {
+        let repo = gix::discover(".")?;
+        println!("HEAD: {}", repo.head_name()?.expect("born").shorten());
+        Ok(())
+    }
+    ```
+  </Step>
+  <Step title="Explore the API">
+    See the [Quickstart](/quickstart) for a complete working example, or jump straight to the [API Reference](/api/repository).
+  </Step>
+</Steps>

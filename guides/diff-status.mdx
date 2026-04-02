@@ -1,0 +1,187 @@
+---
+title: "Diffing and status"
+description: "Compare trees, detect renames, and compute working-tree status."
+---
+
+## Tree-to-tree diff
+
+Compare two trees and receive one callback per changed path:
+
+```rust
+use gix::object::tree::diff::change::Event;
+
+fn diff_trees(
+    repo: &gix::Repository,
+    old_tree_id: gix::ObjectId,
+    new_tree_id: gix::ObjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let old_tree = repo.find_object(old_tree_id)?.into_tree();
+    let new_tree = repo.find_object(new_tree_id)?.into_tree();
+
+    old_tree
+        .changes()?
+        .for_each_to_obtain_tree(&new_tree, |change| {
+            match change.event {
+                Event::Addition { entry_mode, id } => {
+                    println!("+ {:?}", change.location);
+                }
+                Event::Deletion { entry_mode, id } => {
+                    println!("- {:?}", change.location);
+                }
+                Event::Modification {
+                    previous_entry_mode,
+                    previous_id,
+                    entry_mode,
+                    id,
+                } => {
+                    println!("M {:?}", change.location);
+                }
+                Event::Rewrite { .. } => {
+                    println!("R {:?}", change.location);
+                }
+            }
+            Ok::<_, std::convert::Infallible>(gix::object::tree::diff::Action::Continue)
+        })?;
+
+    Ok(())
+}
+```
+
+To diff the last two commits:
+
+```rust
+let repo = gix::open(".")?;
+let head  = repo.head_commit()?;
+let parent = repo
+    .find_object(head.decode()?.parents().next().unwrap())?
+    .into_commit();
+
+let old_tree = parent.tree()?;
+let new_tree = head.tree()?;
+
+old_tree
+    .changes()?
+    .for_each_to_obtain_tree(
+        &new_tree,
+        |change| {
+            println!("{:?}", change.event);
+            Ok::<_, std::convert::Infallible>(gix::object::tree::diff::Action::Continue)
+        },
+    )?;
+```
+
+## Rename detection
+
+By default, rename detection reads `diff.renames` and `diff.renameLimit` from the
+git configuration. You can control it explicitly via `gix::diff::Options`:
+
+```rust
+use gix::diff::{rename::Tracking, Options};
+use gix_diff::Rewrites;
+
+// Enable rename tracking (mirrors git's default 50% similarity threshold)
+let mut opts = Options::default();
+opts.track_rewrites(Some(Rewrites::default()));
+
+// Disable rename tracking entirely
+opts.track_rewrites(None);
+```
+
+Pass `Options` to `changes()` where the API accepts it, or set it via the repository's
+configuration so it is picked up automatically.
+
+## Location tracking
+
+Control how much path information is retained in change events:
+
+```rust
+let mut opts = gix::diff::Options::default();
+
+// Full path relative to repository root (default)
+opts.track_path();
+
+// Only the filename
+opts.track_filename();
+
+// No path information at all (fastest)
+opts.no_locations();
+```
+
+## Working-tree status
+
+`repo.status()` returns a platform you configure before iterating:
+
+```rust
+use gix::progress::Discard;
+
+fn print_status(repo: &gix::Repository) -> Result<(), Box<dyn std::error::Error>> {
+    let items = repo
+        .status(Discard)?
+        .index_worktree_options_mut(|opts| {
+            opts.sorting = Some(
+                gix::status::plumbing::index_as_worktree_with_renames::Sorting::ByPathCaseSensitive,
+            );
+        })
+        .into_index_worktree_iter(Vec::new())?;
+
+    for item in items {
+        println!("{:?}", item?);
+    }
+
+    Ok(())
+}
+```
+
+### Checking if a repository is dirty
+
+```rust
+let repo = gix::open(".")?;
+if repo.is_dirty()? {
+    println!("repository has uncommitted changes");
+}
+```
+
+<Note>
+`is_dirty()` does not consider untracked files. It compares HEAD against the index and
+the index against the working tree (including submodules).
+</Note>
+
+### Untracked files
+
+Control how untracked files are reported:
+
+```rust
+use gix::status::UntrackedFiles;
+
+let items = repo
+    .status(Discard)?
+    .untracked_files(UntrackedFiles::Files)  // show individual files
+    // or UntrackedFiles::Collapsed (default), UntrackedFiles::None
+    .into_index_worktree_iter(Vec::new())?;
+```
+
+## Blob-level diff
+
+For line-by-line text diffs, use the `gix_diff::blob` module (also available as
+`gix::diff::blob` when the `blob-diff` feature is enabled):
+
+```rust
+// gix_diff::blob::Platform handles preparing and caching diff resources
+// for efficient MxN comparisons.
+```
+
+The diff algorithm is read from `diff.algorithm` in git configuration
+(defaults to `myers`). You can query it via:
+
+```rust
+let algorithm = repo.diff_algorithm()?;
+```
+
+## Configuration keys respected
+
+| Key | Effect |
+|---|---|
+| `diff.renames` | Enable rename tracking (`true`, `false`, or `copies`) |
+| `diff.renameLimit` | Maximum files considered for rename detection |
+| `diff.algorithm` | Diff algorithm: `myers`, `minimal`, `patience`, `histogram` |
+| `status.showUntrackedFiles` | Default untracked file visibility (`no`, `normal`, `all`) |

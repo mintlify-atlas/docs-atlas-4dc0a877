@@ -1,0 +1,86 @@
+---
+title: "Introduction"
+description: "gitoxide is a pure-Rust implementation of Git for building fast, correct applications."
+---
+
+`gitoxide` is an implementation of Git written in Rust for developing future-proof applications that strive for correctness and performance while providing a pleasant, unsurprising developer experience.
+
+The library is published as the [`gix`](https://crates.io/crates/gix) crate on crates.io and serves as the primary entrypoint to Git functionality across the entire `gitoxide` workspace of plumbing crates.
+
+## Two ways to use gitoxide
+
+**As a Rust library** — add the `gix` crate as a Cargo dependency and access the full API for reading and writing repositories, objects, refs, config, and more.
+
+**As CLI tools** — two binaries are available for development and experimentation:
+
+- `gix` — low-level plumbing commands, useful for validating new code against real repositories
+- `ein` — higher-level porcelain commands optimized for day-to-day workflow
+
+<Note>
+  The CLI binaries (`gix` and `ein`) are intentionally unstable and subject to change at any time. Do not use them in scripts or automation — they exist to help test the library API.
+</Note>
+
+## Project goals
+
+- **Pure Rust** — a complete Git implementation including transport, object database, references, and CLI; no dependency on `libgit2` or C toolchains required (with the right feature flags)
+- **Correctness first** — the on-disk format stays compatible with Git; data is never corrupted and reads never interfere with concurrent writes
+- **Maximum performance** — Rust's type system is used to avoid unnecessary work; parallelism is built in from the ground up
+- **Pleasant API** — type-safe interfaces that make misuse difficult; inspired by `libgit2` abstractions but idiomatic Rust
+- **Cross-platform** — Linux, macOS, and Windows are all tested in CI; Windows failures block releases
+
+## Implemented features
+
+The following high-level Git operations are currently supported:
+
+| Feature | Status |
+|---|---|
+| Clone | Implemented |
+| Fetch | Implemented |
+| Push | Planned |
+| Blame (plumbing) | Implemented |
+| Status | Implemented |
+| Blob and tree diff | Implemented |
+| Blob merge | Implemented |
+| Tree merge | Implemented |
+| Commit merge | Planned |
+| Commit (without hooks) | Implemented |
+| Commit-graph traversal | Implemented |
+| Rebase | Planned |
+| Worktree checkout and stream | Implemented |
+| Reset | Planned |
+| Reading and writing objects | Implemented |
+| Reading and writing refs | Implemented |
+| Reading and writing `.git/index` | Implemented |
+| Reading and writing git configuration | Implemented |
+| Pathspecs | Implemented |
+| Revspecs | Implemented |
+| `.gitignore` and `.gitattributes` | Implemented |
+
+For a detailed, exhaustive breakdown of every crate and feature, see the [crate-status document](https://github.com/GitoxideLabs/gitoxide/blob/main/crate-status.md).
+
+## Crate architecture
+
+`gix` is the high-level entrypoint crate. Under the hood it composes a large set of focused plumbing crates, each responsible for a single concern:
+
+- `gix-object` — reading and writing Git objects
+- `gix-ref` — reference storage and iteration
+- `gix-config` — parsing and writing git configuration
+- `gix-pack` — pack file reading, writing, and verification
+- `gix-odb` — the object database abstraction
+- `gix-diff` — blob and tree diffing
+- `gix-traverse` — commit graph and tree traversal
+- `gix-status` — working tree status
+- `gix-transport` / `gix-protocol` — network transport and the Git wire protocol
+
+All crates follow [semver](https://semver.org) and the project's [stability guide](https://github.com/GitoxideLabs/gitoxide/blob/main/STABILITY.md).
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="package" href="/installation">
+    Add `gix` to your Cargo project or install the CLI binaries.
+  </Card>
+  <Card title="Quickstart" icon="play" href="/quickstart">
+    Open a repository, inspect HEAD, and walk commit history in minutes.
+  </Card>
+</CardGroup>

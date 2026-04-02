@@ -1,0 +1,120 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "gitoxide",
+  "projectDescription": "A pure-Rust implementation of Git providing both a high-level library crate (`gix`) and CLI tools (`gix` and `ein`) for building fast, correct, and idiomatic Git-powered applications.",
+  "theme": "aspen",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/repository-model",
+              "concepts/object-model",
+              "concepts/crate-ecosystem"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/open-discover",
+              "guides/clone-fetch",
+              "guides/objects-refs",
+              "guides/diff-status",
+              "guides/configuration",
+              "guides/credentials"
+            ]
+          },
+          {
+            "group": "CLI Tools",
+            "pages": [
+              "cli/gix",
+              "cli/ein"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core API",
+            "pages": [
+              "api/repository",
+              "api/objects",
+              "api/references",
+              "api/remotes",
+              "api/worktree"
+            ]
+          },
+          {
+            "group": "Plumbing Crates",
+            "pages": [
+              "api/pack-odb",
+              "api/config",
+              "api/transport"
+            ]
+          },
+          {
+            "group": "Migration & Stability",
+            "pages": [
+              "api/from-git2",
+              "api/stability"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Pure-Rust Git implementation with no C dependencies (max-pure build)",
+    "High-performance parallel pack reading/writing with MMAP support",
+    "Full object database (ODB) with delta compression and pack index support",
+    "Clone and fetch over HTTP, HTTPS, SSH, and git:// transports",
+    "Blob, tree, and worktree diffing with rename/copy detection",
+    "Repository status (index vs worktree) with pathspec support",
+    "Complete git configuration parsing including multi-value and conditional includes",
+    "Credential helper integration for secure authentication",
+    "Revspec and refspec parsing with revision graph traversal",
+    "Cross-platform support including Windows with CI validation"
+  ],
+  "publicApiSurface": [
+    "gix::open(directory) -> Repository",
+    "gix::discover(directory) -> Repository",
+    "gix::init(directory) -> Repository",
+    "gix::prepare_clone(url, path) -> clone::PrepareFetch",
+    "gix::prepare_clone_bare(url, path) -> clone::PrepareFetch",
+    "Repository::head_commit() -> Commit",
+    "Repository::head_name() -> Reference",
+    "Repository::find_object(id) -> Object",
+    "Repository::find_reference(name) -> Reference",
+    "Repository::remote_names() -> Vec<BString>",
+    "Repository::status(progress) -> status::Platform",
+    "Repository::diff_tree_to_tree(old, new) -> diff::Platform",
+    "Repository::config_snapshot() -> config::Snapshot",
+    "Repository::into_sync() -> ThreadSafeRepository",
+    "gix::Repository (main application struct)",
+    "gix::ThreadSafeRepository (Sync wrapper)",
+    "gix::odb (object database)",
+    "gix::refs (git references)",
+    "gix::protocol / gix::transport (networking)",
+    "gix_config::File (git configuration)",
+    "gix_pack (pack file reading/writing)",
+    "gix_diff (blob/tree diffing)",
+    "gix_hash::ObjectId (SHA-1/SHA-256 object IDs)"
+  ]
+}

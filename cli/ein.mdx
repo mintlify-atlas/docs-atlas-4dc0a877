@@ -1,0 +1,140 @@
+---
+title: "ein CLI"
+description: "The ein porcelain CLI — high-level workflow tools built on gitoxide."
+---
+
+`ein` is the human-friendly, higher-level CLI for gitoxide. While `gix` targets developers working on the library, `ein` provides convenient commands for day-to-day workflows and one-off tasks.
+
+<Warning>
+  The `ein` CLI is unstable. Its interface can change without notice. Do not rely on it in scripts or automated workflows.
+</Warning>
+
+## Installation
+
+See the [installation](/installation) page for setup instructions.
+
+## Usage
+
+```bash
+ein [global-options] <subcommand> [subcommand-options]
+```
+
+## Global flags
+
+| Flag | Short | Description |
+|------|-------|-------------|
+| `--quiet` | `-q` | Suppress verbose messages and progress output |
+| `--progress` | | Show a terminal UI with live progress |
+| `--progress-keep-open` | | Keep the progress TUI open after completion |
+| `--threads <N>` | `-t` | Number of threads to use; `0` uses all physical cores |
+
+## Commands
+
+<AccordionGroup>
+  <Accordion title="ein init — initialize a new repository">
+    Creates a new non-bare git repository with a `main` branch as the default.
+
+    ```bash
+    ein init [DIRECTORY]
+    ```
+
+    `DIRECTORY` defaults to the current working directory if not provided.
+
+    **Example**
+
+    ```bash
+    ein init my-project
+    ```
+
+    This is equivalent to `git init -b main my-project`.
+  </Accordion>
+
+  <Accordion title="ein tool find — find git repositories">
+    Recursively searches a directory tree and prints the path of every git repository found. Useful for piping into tools like [skim](https://github.com/lotabout/skim) for fuzzy selection.
+
+    ```bash
+    ein tool find [OPTIONS] [ROOT]
+    ```
+
+    | Flag | Short | Description |
+    |------|-------|-------------|
+    | `--debug` | `-d` | Print extra information when traversal is slow |
+
+    `ROOT` defaults to the current working directory.
+
+    **Example**
+
+    Find all repositories under `~/src`:
+
+    ```bash
+    ein tool find ~/src
+    ```
+
+    Pipe into skim to interactively open a repository:
+
+    ```bash
+    ein tool find ~/src | sk
+    ```
+  </Accordion>
+
+  <Accordion title="ein tool organize — organize repositories by remote URL">
+    Finds all git repositories under a source directory and moves them into a target directory structure that mirrors their remote clone URLs. Runs in dry-run mode by default.
+
+    ```bash
+    ein tool organize [OPTIONS]
+    ```
+
+    | Flag | Short | Description |
+    |------|-------|-------------|
+    | `--execute` | | Actually move repositories (without this flag, the command is a dry run) |
+    | `--repository-source <PATH>` | `-f` | Directory to search for input repositories (default: `.`) |
+    | `--destination-directory <PATH>` | `-t` | Directory to move repositories into (default: `.`) |
+
+    **Example**
+
+    Preview what would be moved, with repositories in `~/src` going to `~/organized`:
+
+    ```bash
+    ein tool organize --repository-source ~/src --destination-directory ~/organized
+    ```
+
+    Run for real:
+
+    ```bash
+    ein tool organize --execute --repository-source ~/src --destination-directory ~/organized
+    ```
+  </Accordion>
+
+  <Accordion title="ein tool estimate-hours — estimate time from commit history">
+    Estimates the time invested in a repository by analyzing gaps between commit timestamps. Based on the [git-hours algorithm](https://github.com/kimmobrunfeldt/git-hours#how-it-works).
+
+    ```bash
+    ein tool estimate-hours [OPTIONS] [WORKING_DIR] [REV_SPEC]
+    ```
+
+    | Flag | Short | Description |
+    |------|-------|-------------|
+    | `--no-bots` | `-b` | Exclude GitHub bot accounts (matched by `[bot]` in the name) |
+    | `--file-stats` | `-f` | Collect file addition/modification/deletion counts |
+    | `--line-stats` | `-l` | Collect line-level add/delete counts (implies `--file-stats`) |
+    | `--show-pii` | `-p` | Show author names and email addresses before the summary |
+    | `--omit-unify-identities` | `-i` | Do not merge identities with different names or emails |
+
+    `WORKING_DIR` must contain a `.git/` folder and defaults to `.`.  
+    `REV_SPEC` defaults to `HEAD`.
+
+    **Example**
+
+    Estimate hours from `HEAD` in the current repository:
+
+    ```bash
+    ein tool estimate-hours
+    ```
+
+    Estimate hours with per-author PII and file statistics, starting from `main`:
+
+    ```bash
+    ein tool estimate-hours --show-pii --file-stats . main
+    ```
+  </Accordion>
+</AccordionGroup>

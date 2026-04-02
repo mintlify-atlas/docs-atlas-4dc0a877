@@ -1,0 +1,193 @@
+---
+title: "Objects and references"
+description: "Read and traverse Git objects, resolve references, and walk commit history."
+---
+
+## Finding objects by ID
+
+Any object (commit, tree, blob, or tag) can be retrieved by its object ID:
+
+```rust
+let repo = gix::open(".")?;
+let id = repo.rev_parse_single("abc123")?.detach();
+let obj = repo.find_object(id)?;
+println!("kind: {:?}", obj.kind);
+```
+
+## HEAD commit and tree
+
+Common shortcuts for the current HEAD:
+
+```rust
+let repo = gix::open(".")?;
+
+// The commit HEAD points to
+let head_commit = repo.head_commit()?;
+
+// The tree of that commit
+let tree_id = repo.head_tree_id()?;
+
+// Decode the commit to access its fields
+let decoded = head_commit.decode()?;
+println!("message:   {}", decoded.message);
+println!("author:    {:?}", decoded.author);
+println!("committer: {:?}", decoded.committer);
+println!("tree:      {}", decoded.tree_id);
+```
+
+## Peeling objects
+
+Objects can be peeled to a specific kind:
+
+```rust
+use gix::objs::Kind;
+
+let obj = repo.rev_parse_single("v1.0.0")?.object()?;
+
+let commit = obj.clone().peel_to_commit()?;
+let tree   = obj.clone().peel_to_tree()?;
+let blob   = repo.rev_parse_single("HEAD:README.md")?.object()?.peel_to_kind(Kind::Blob)?;
+```
+
+## Tree traversal
+
+Iterate the direct children of a tree:
+
+```rust
+let tree = repo.head_tree()?;
+
+for entry in tree.iter() {
+    let entry = entry?;
+    println!(
+        "{:o}  {}  {}",
+        entry.inner.mode,
+        entry.inner.oid,
+        entry.inner.filename
+    );
+}
+```
+
+For a recursive walk, use `traverse().breadthfirst`:
+
+```rust
+use gix::traverse::tree::Recorder;
+
+let tree = repo.head_tree()?;
+let mut recorder = Recorder::default();
+tree.traverse().breadthfirst(&mut recorder)?;
+
+for entry in recorder.records {
+    println!("{}", entry.filepath);
+}
+```
+
+This pattern comes directly from the `ls-tree` example
+(`examples/ls-tree.rs`).
+
+## Walking commit history
+
+Walk the commit graph starting from HEAD, sorted newest-first:
+
+```rust
+use gix::revision::walk::Sorting;
+
+fn log(repo: &gix::Repository) -> Result<(), Box<dyn std::error::Error>> {
+    let head_id = repo.head_id()?;
+
+    let walk = repo
+        .rev_walk([head_id])
+        .sorting(Sorting::ByCommitTime(Default::default()))
+        .all()?;
+
+    for info in walk {
+        let info = info?;
+        let commit = info.object()?;
+        let decoded = commit.decode()?;
+        println!("{} {}", info.id, decoded.message.trim());
+    }
+
+    Ok(())
+}
+```
+
+This is adapted from the `log` example (`examples/log.rs`). Additional
+filters are available on `info`:
+
+- `info.parent_ids` — parent object IDs
+- `info.id()` — the commit's `Id` (allows calling `.object()` etc.)
+
+## References
+
+Find a named reference:
+
+```rust
+let repo = gix::open(".")?;
+
+// Full or partial names are accepted
+let mut reference = repo.find_reference("refs/heads/main")?;
+// Equivalent: repo.find_reference("main")?
+
+println!("full name: {}", reference.name().as_bstr());
+
+// Peel to the commit the branch points to
+let commit = reference.peel_to_commit()?;
+println!("tip commit: {}", commit.id);
+```
+
+### Iterating references
+
+```rust
+// All references
+for reference in repo.references()?.all()? {
+    let reference = reference?;
+    println!("{}", reference.name().shorten());
+}
+
+// Only local branches
+for reference in repo.references()?.local_branches()? {
+    let reference = reference?;
+    println!("{}", reference.name().as_bstr());
+}
+```
+
+### Shortened reference names
+
+`reference.name().shorten()` returns the shortest unambiguous name, e.g.
+`main` instead of `refs/heads/main`.
+
+## RevSpec parsing
+
+Parse any revision expression that `git rev-parse` would accept:
+
+```rust
+// Single rev
+let id = repo.rev_parse_single("HEAD~3")?;
+let obj = id.object()?;
+
+// Range (returns two IDs)
+let spec = repo.rev_parse("main..feature")?;
+```
+
+## Creating objects
+
+Write a blob directly:
+
+```rust
+let data = b"hello, gitoxide";
+let blob_id = repo.write_blob(data)?;
+println!("blob: {}", blob_id);
+```
+
+Create a commit (requires the `revision` feature):
+
+```rust
+use gix::objs::tree::EntryKind;
+
+// See Repository::commit() for the full signature
+let commit_id = repo.commit(
+    "HEAD",
+    "my commit message\n",
+    tree_id,
+    [parent_id],
+)?;
+```

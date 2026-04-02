@@ -1,0 +1,64 @@
+---
+title: "Migrating from git2"
+description: "A guide for developers migrating from the git2 crate to gix."
+---
+
+`git2` is a Rust binding to the C library `libgit2`. `gix` is a pure-Rust reimplementation of git with no C dependencies, safer APIs, and better performance for many workloads.
+
+## Why migrate
+
+- **No C dependency** — no need for a C compiler, `cmake`, or `libgit2` headers at build time.
+- **Pure Rust** — easier cross-compilation, including to targets like WebAssembly.
+- **Better performance** — pack access uses memory-mapped files and per-thread caches that avoid lock contention.
+- **Safer API** — `gix` uses builder/platform patterns and Rust's type system to prevent common mistakes.
+
+## Philosophy differences
+
+`git2` has an imperative, C-style API: you call methods directly on a `Repository` object to get results back. `gix` uses a builder/platform pattern in more places: operations are configured through an intermediate type before being executed. This makes complex operations like fetch and clone composable without combinatorial method explosion.
+
+```rust
+// git2 style: imperative
+let remote = repo.find_remote("origin")?;
+let mut fetch = remote.fetch(&["refs/heads/*:refs/heads/*"], None, None)?;
+
+// gix style: builder/platform
+let remote = repo.find_remote("origin")?;
+let connection = remote.connect(gix::remote::Direction::Fetch)?;
+```
+
+## Common equivalents
+
+| `git2` | `gix` |
+|---|---|
+| `git2::Repository::open(path)` | `gix::open(path)` |
+| `git2::Repository::discover(path)` | `gix::discover(path)` |
+| `git2::Repository::clone(url, path)` | `gix::prepare_clone(url, path)?.fetch_then_checkout(…)?` |
+| `git2::Repository::find_commit(oid)` | `repo.find_object(id)?.into_commit()` |
+| `git2::Repository::find_reference(name)` | `repo.find_reference(name)` |
+| `git2::Repository::references()` | `repo.references()?.all()` |
+| `git2::Repository::head()` | `repo.head()` |
+| `git2::Commit::tree()` | `commit.tree()` |
+| `git2::Repository::revparse_single(spec)` | `repo.rev_parse_single(spec)` |
+| `git2::Repository::index()` | `repo.index()` |
+| `git2::Repository::blob_path(path)` | `repo.write_blob_path(path)` |
+| `git2::Repository::open_bare(path)` | `gix::open(path)` — check `repo.is_bare()` afterward |
+
+## Searching the `gix` docs for `git2` names
+
+Many `gix` methods carry a `#[doc(alias = "git2")]` annotation. On [docs.rs](https://docs.rs/gix), entering `git2` in the search box will surface all annotated methods, making it easy to find the `gix` equivalent for a `git2` method you already know.
+
+## Things not yet in `gix`
+
+`gix` is under active development and does not yet have full parity with `git2`/`libgit2`:
+
+- **Push** — partial support; full push is in progress.
+- **Signed commits and tags** — not yet implemented.
+- **Hook execution** — hook discovery and invocation is not yet wired into high-level operations.
+- **Strict object creation** — `git2` validates that objects referenced by new objects already exist; `gix` does not yet enforce this.
+- **Strict hash verification** — `git2` can verify object hashes on read; `gix` does not yet have this option.
+- `git2::Repository::open_bare()` — use `gix::open()` and check `repo.is_bare()` to discard non-bare repositories.
+- `git2::build::CheckoutBuilder::disable_filters()` — filters are always applied during checkouts in `gix`.
+
+<Note>
+For the most up-to-date view of what is and isn't implemented, see [`crate-status.md`](https://github.com/GitoxideLabs/gitoxide/blob/main/crate-status.md) in the gitoxide repository.
+</Note>

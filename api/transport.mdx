@@ -1,0 +1,128 @@
+---
+title: "Transport and protocol"
+description: "The gix-transport and gix-protocol crates for git wire protocol communication."
+---
+
+`gix-transport` implements the git wire protocol transport layer, and `gix-protocol` builds fetch and push negotiation on top of it. Both are re-exported into the `gix` crate under `gix::transport` and `gix::protocol`.
+
+## Re-exports in `gix`
+
+```rust
+// Transport layer (connection primitives)
+use gix::protocol::transport;
+
+// Protocol layer (fetch/push negotiation)
+use gix::protocol;
+
+// Packet-line framing used by the wire protocol
+use gix::protocol::transport::packetline;
+```
+
+## Supported transports
+
+| Scheme | Notes |
+|---|---|
+| `file://` | Local repository via spawned `git-upload-pack` |
+| `ssh://` | Remote repository over SSH |
+| `git://` | Git daemon (TCP port 9418) |
+| `http://` / `https://` | Smart HTTP — requires a feature flag (see below) |
+
+## Establishing a connection
+
+Use `gix_transport::client::blocking_io::connect()` to open a transport to any supported URL:
+
+```rust
+use gix_transport::client::blocking_io::connect;
+use gix_transport::{Protocol, client::blocking_io::connect::Options};
+
+let mut transport = connect(
+    "https://github.com/example/repo.git",
+    Options {
+        version: Protocol::V2,
+        ..Default::default()
+    },
+)?;
+```
+
+The function returns a `Box<dyn Transport + Send>` dispatched to the right backend based on the URL scheme. Protocol V2 is the default and recommended choice for all non-ancient servers.
+
+## Protocol versions
+
+```rust
+pub enum Protocol {
+    V0 = 0,  // Like V1 but without capability advertisement (git-daemon only)
+    V1 = 1,  // Stateful; can deadlock in some implementations
+    V2 = 2,  // Stateless, command-based — the default and preferred version
+}
+```
+
+## Services
+
+The two git services map to the two data-transfer directions:
+
+```rust
+pub enum Service {
+    UploadPack,   // Server → client: used for fetch/clone
+    ReceivePack,  // Client → server: used for push
+}
+```
+
+## Blocking vs. async transports
+
+`gix-transport` ships two transport implementations:
+
+- **Blocking** (`blocking-client` feature): full transport support including `file://`, `ssh://`, `git://`, and HTTP(S). This is the typical choice for CLI tools and background processes.
+- **Async** (`async-client` feature): supports only the `git://` TCP transport. Suitable for embedding into async runtimes when you supply your own `AsyncRead`/`AsyncWrite` implementation for other schemes.
+
+The blocking and async APIs live in separate modules:
+
+```rust
+// Blocking
+gix_transport::client::blocking_io::connect()
+
+// Async
+gix_transport::client::async_io::connect()
+```
+
+## Feature flags
+
+Enable the right HTTP backend in your `Cargo.toml`:
+
+| Feature | Description |
+|---|---|
+| `blocking-client` | Blocking transport for `file://`, `ssh://`, `git://` |
+| `http-client-curl` | HTTP(S) via libcurl (takes precedence over reqwest) |
+| `http-client-curl-rust-tls` | libcurl with rustls for TLS |
+| `http-client-curl-openssl` | libcurl with OpenSSL for TLS |
+| `http-client-reqwest` | HTTP via the `reqwest` blocking client |
+| `http-client-reqwest-rust-tls` | reqwest with rustls for HTTPS |
+| `http-client-reqwest-native-tls` | reqwest with native-tls for HTTPS |
+| `async-client` | Async transport (TCP/`git://` only) |
+
+## Spurious error handling
+
+The `IsSpuriousError` trait is exported from `gix_transport` and lets callers distinguish transient IO errors (connection reset, timeout, broken pipe) from permanent ones, which is useful for implementing retry logic:
+
+```rust
+use gix_transport::IsSpuriousError;
+
+if err.is_spurious() {
+    // safe to retry
+}
+```
+
+## When to use the transport crates directly
+
+Most callers should use the higher-level repository API:
+
+```rust
+let remote = repo.find_remote("origin")?;
+let connection = remote.connect(gix::remote::Direction::Fetch)?;
+```
+
+Use `gix-transport` directly when:
+
+- Building a custom git client or server implementation.
+- Implementing a new transport backend (e.g. a WebSocket transport).
+- Performing low-level protocol inspection or testing.
+- Communicating with a git service without a full repository on disk.

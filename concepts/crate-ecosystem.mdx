@@ -1,0 +1,125 @@
+---
+title: "Crate ecosystem"
+description: "An overview of the gix-* plumbing crates and when to use them directly."
+---
+
+gitoxide is split into many small crates rather than one monolithic library. Each `gix-*` crate owns a single, well-defined responsibility. This keeps compile times manageable, allows independent versioning, and lets you depend on only what you need.
+
+## When to use `gix` vs a plumbing crate
+
+**Use `gix`** for application development. It wires together all the plumbing into a coherent API and handles caching, trust, threading, and configuration. It also re-exports plumbing crate namespaces so you rarely need to add separate plumbing dependencies:
+
+```rust
+// Plumbing types are accessible through gix
+use gix::hash::ObjectId;     // gix_hash::ObjectId
+use gix::odb;                 // gix_odb
+use gix::refs;                // gix_ref
+use gix::objs;                // gix_object
+use gix::protocol;            // gix_protocol
+use gix::protocol::transport; // gix_transport
+```
+
+**Use a plumbing crate directly** when:
+
+- You need only a narrow subset of functionality and want a minimal dependency.
+- You are building tooling that wraps or extends plumbing (such as a custom object database backend).
+- `gix` does not yet expose the specific plumbing API you need.
+
+## Core plumbing crates
+
+<CardGroup cols={2}>
+  <Card title="gix-hash" icon="hashtag">
+    Object ID types (`ObjectId`) and hash-kind abstraction over SHA-1 and SHA-256.
+  </Card>
+  <Card title="gix-object" icon="box">
+    Zero-copy parsing of commits, trees, blobs, and tags into `CommitRef`, `TreeRef`, `BlobRef`, and `TagRef`.
+  </Card>
+  <Card title="gix-odb" icon="database">
+    The object database: loose object storage, pack file access, alternates, and multi-pack indices.
+  </Card>
+  <Card title="gix-ref" icon="bookmark">
+    Reference storage and iteration — loose refs, packed-refs, transactions, and reflogs.
+  </Card>
+</CardGroup>
+
+## Full crate listing
+
+| Crate | Purpose | Stability |
+|---|---|---|
+| `gix-hash` | `ObjectId`, SHA-1/SHA-256 abstractions | Stabilization candidate |
+| `gix-object` | Object parsing — `CommitRef`, `TreeRef`, `BlobRef`, `TagRef` | Initial development (usable) |
+| `gix-ref` | Reference storage, iteration, transactions, reflogs | Stabilization candidate |
+| `gix-odb` | Object database: loose objects, pack files, alternates | Initial development (usable) |
+| `gix-pack` | Pack index and pack file reading, writing, and verification | Initial development (usable) |
+| `gix-config` | Git configuration parsing, editing, and cascaded loading | Stabilization candidate |
+| `gix-diff` | Blob and tree diffing, rename and copy tracking | Initial development (usable) |
+| `gix-merge` | Three-way blob merge, tree merge, commit merge | Initial development (usable) |
+| `gix-traverse` | Commit graph traversal and nested tree traversal | Initial development (usable) |
+| `gix-transport` | Git wire protocol transports: `file://`, `ssh://`, `git://`, `http(s)://` | Initial development (usable) |
+| `gix-protocol` | Fetch and ls-refs protocol, handshake, packfile negotiation | Initial development (usable) |
+| `gix-credentials` | Credential helper invocation and integration | Initial development (usable) |
+| `gix-index` | `.git/index` (staging area) reading and writing, V2/V3/V4 formats | Initial development (usable) |
+| `gix-worktree` | Attribute stack for efficient per-path attribute lookup | Initial development (usable) |
+| `gix-worktree-state` | Worktree checkout: files, symlinks, executables, filters | Initial development (usable) |
+| `gix-status` | Index-vs-worktree and index-vs-index diff, rename tracking | Initial development (usable) |
+| `gix-features` | Shared infrastructure: parallel execution, progress, threading | Initial development (usable) |
+| `gix-actor` | Signature parsing — name, email, and timestamp | Stabilization candidate |
+| `gix-date` | Git date parsing and serialization | Initial development (usable) |
+| `gix-url` | Git URL parsing (ssh, file, git, http, SCP syntax) | Initial development (usable) |
+| `gix-sec` | Trust model and security helpers | Initial development (usable) |
+| `gix-discover` | Repository discovery by walking parent directories | Initial development (usable) |
+| `gix-revision` | `git describe`, merge-base, revspec parsing | Initial development (usable) |
+| `gix-revwalk` | Commit graph walk primitives with commit-graph acceleration | Initial development (usable) |
+| `gix-commitgraph` | Read-only commit-graph file access | Initial development (usable) |
+| `gix-pathspec` | Pathspec parsing and path matching with attribute support | Initial development (usable) |
+| `gix-attributes` | `.gitattributes` file parsing | Initial development (usable) |
+| `gix-ignore` | `.gitignore` file parsing and exclude checking | Initial development (usable) |
+| `gix-submodule` | `.gitmodules` reading, submodule active state | Initial development (usable) |
+| `gix-dir` | Directory walk: untracked and ignored file listing | Initial development (usable) |
+| `gix-filter` | Smudge and clean filter base implementations | Initial development (usable) |
+| `gix-worktree-stream` | Encode a git tree as a streaming byte sequence | Initial development (usable) |
+| `gix-archive` | Create `tar`, `tar.gz`, and `zip` archives from a worktree stream | Initial development (usable) |
+| `gix-lock` | File-based locking for safe concurrent writes | **Tier 1 (production)** |
+| `gix-tempfile` | Signal-safe temporary file management | **Tier 2 (production)** |
+| `gix-chunk` | Chunk-file table-of-contents parsing and writing | Stabilization candidate |
+| `gix-mailmap` | `.mailmap` parsing and author name/email mapping | Stabilization candidate |
+| `gix-glob` | Glob pattern parsing and matching | Stabilization candidate |
+| `gix-blame` | Commit annotations for a single file (blame) | Very early |
+
+## Stability tiers
+
+Plumbing crates follow the same three-tier system as the rest of the workspace:
+
+- **Tier 1**: Major version ≥ 1, breaking changes at most every 6 months.
+- **Tier 2**: Major version ≥ 1, breaking changes at most every 4 weeks. Tier 2 crates may not expose Tier 3 types in their public API.
+- **Tier 3 (IDP)**: Major version 0, breaking changes may follow immediately. Most plumbing crates are here today.
+
+Crates listed as "stabilization candidates" are feature-complete and approaching a 1.0 release. Crates listed as "very early" may have incomplete documentation and missing functionality.
+
+## Re-exports from `gix`
+
+The `gix` crate re-exports plumbing namespaces so you can access them without additional dependencies in most cases:
+
+```rust
+// Object IDs
+let id: gix::ObjectId = repo.head_id()?;
+
+// Object database handle
+let odb: &gix::OdbHandle = &repo.objects;
+
+// References store
+let refs: &gix::RefStore = &repo.refs;
+
+// Low-level object types
+use gix::objs::CommitRef;
+
+// Progress and parallelism
+use gix::parallel;
+use gix::progress::Progress;
+
+// Protocol and transport
+use gix::protocol;
+use gix::protocol::transport;
+```
+
+For the full list of re-exported crates, see the [gix crate documentation](https://docs.rs/gix).

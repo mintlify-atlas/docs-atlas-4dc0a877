@@ -1,0 +1,166 @@
+---
+title: "Opening and discovering repositories"
+description: "Use gix::open, gix::discover, and open::Options to find and open git repositories."
+---
+
+## Opening a repository
+
+`gix::open(path)` opens a repository at an exact path. The path can point to the
+working directory (containing a `.git` folder) or directly to the `.git` directory itself.
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let repo = gix::open("/path/to/my-repo")?;
+    println!("git dir: {}", repo.git_dir().display());
+    Ok(())
+}
+```
+
+If you need to respect git environment variables such as `GIT_DIR`, `GIT_WORK_TREE`, or
+`GIT_COMMON_DIR`, use `gix::open_with_environment_overrides` instead:
+
+```rust
+let repo = gix::open_with_environment_overrides("/path/to/my-repo")?;
+```
+
+## Discovering a repository
+
+`gix::discover(path)` walks up parent directories from `path` until it finds a git
+repository. This mirrors what `git` itself does when you run a command inside a
+subdirectory.
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Works even from a deeply nested subdirectory
+    let repo = gix::discover(".")?;
+    println!("found repo at: {}", repo.git_dir().display());
+    Ok(())
+}
+```
+
+To also apply `GIT_DIR`, `GIT_CEILING_DIRECTORIES`, and related environment variables
+during discovery, use `gix::discover_with_environment_overrides`:
+
+```rust
+let repo = gix::discover_with_environment_overrides(".")?;
+```
+
+<Note>
+Discovered repositories do not automatically load the git binary's bundled configuration,
+which means credential helpers defined system-wide may not be available. If you need
+authentication to work, see [Credentials and authentication](/guides/credentials).
+</Note>
+
+## Controlling discovery with open::Options
+
+For full control over how a repository is opened, use `gix::open_opts` with an
+`open::Options` value:
+
+```rust
+use gix::open;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let opts = open::Options::default();
+    let repo = gix::open_opts("/path/to/my-repo", opts)?;
+    Ok(())
+}
+```
+
+### Isolated mode
+
+`open::Options::isolated()` restricts loading to only repository-local configuration
+and blocks all environment variable access. This is useful for sandboxed or security-
+sensitive contexts:
+
+```rust
+let repo = gix::open_opts("/path/to/repo", open::Options::isolated())?;
+```
+
+### Config overrides
+
+Apply in-memory configuration values before the repository is fully opened:
+
+```rust
+let opts = open::Options::default()
+    .config_overrides(["init.defaultBranch=main"]);
+let repo = gix::open_opts(".", opts)?;
+```
+
+## Trust model
+
+gix assigns a trust level to a repository based on whether its `.git` directory is
+owned by the current user:
+
+- **`gix_sec::Trust::Full`** — the repository is owned by the current user; all
+  configuration is loaded and all executables referenced in config are permitted.
+- **`gix_sec::Trust::Reduced`** — the repository is owned by a different user;
+  sensitive configuration values and executable paths are ignored.
+
+This model keeps you safe when operating on repositories you don't own without
+requiring special opt-in.
+
+### Overriding trust
+
+You can override the trust level explicitly using `open::Options::with()`:
+
+```rust
+use gix::open;
+
+let opts = open::Options::default().with(gix_sec::Trust::Full);
+let repo = gix::open_opts("/path/to/repo", opts)?;
+```
+
+<Warning>
+Only do this when you are certain the repository is always controlled by a trusted
+user. The trust override bypasses ownership checks.
+</Warning>
+
+### Acting like git / git2
+
+By default, gix silently reduces what it loads from untrusted repositories rather
+than returning an error. To make gix behave like `git` or `git2` and fail outright
+on untrusted repositories:
+
+```rust
+let opts = open::Options::default().bail_if_untrusted(true);
+let repo = gix::open_opts("/path/to/repo", opts)?;
+```
+
+## Bare vs non-bare repositories
+
+After opening, you can check the repository kind:
+
+```rust
+let repo = gix::open(".")?;
+
+if repo.is_bare() {
+    println!("bare repository");
+} else {
+    println!("repository kind: {:?}", repo.kind());
+}
+```
+
+## Working directory and git directory
+
+```rust
+let repo = gix::open(".")?;
+
+// The .git directory (always present)
+println!("git dir:  {}", repo.git_dir().display());
+
+// The working tree root, None for bare repos
+if let Some(workdir) = repo.workdir() {
+    println!("work dir: {}", workdir.display());
+}
+
+// workdir_path resolves a relative path inside the working tree
+if let Some(path) = repo.workdir_path("src/main.rs") {
+    println!("absolute path: {}", path.display());
+}
+```
+
+## GIT_CEILING_DIRECTORIES
+
+`gix::discover` respects the `GIT_CEILING_DIRECTORIES` environment variable. Any
+directory listed there acts as an upper boundary: discovery will not traverse above it.
+Use `gix::discover_with_environment_overrides` to ensure this variable is honoured.

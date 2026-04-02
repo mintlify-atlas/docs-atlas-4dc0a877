@@ -1,0 +1,198 @@
+---
+title: "References"
+description: "Git references (branches, tags, HEAD) — finding, iterating, and resolving refs."
+---
+
+References are named pointers to objects, or to other references (symbolic references). They include branches (`refs/heads/`), remote-tracking branches (`refs/remotes/`), tags (`refs/tags/`), and the special `HEAD` reference.
+
+In `gix`, references are snapshots of the on-disk state at the moment they are read. They do not auto-update when the underlying file changes.
+
+---
+
+## Finding references
+
+All methods below are on `Repository`.
+
+### `repo.find_reference(name)` → `Reference<'_>`
+
+Returns the reference matching `name`, or an error if it does not exist. `name` can be a short name (`"main"`), a partial name (`"heads/main"`), or a full name (`"refs/heads/main"`).
+
+```rust
+let mut reference = repo.find_reference("main")?;
+
+println!("full name: {}", reference.name().as_bstr());
+println!("tip commit: {}", reference.peel_to_commit()?.message_raw()?);
+```
+
+### `repo.try_find_reference(name)` → `Option<Reference<'_>>`
+
+Like `find_reference`, but returns `None` if not found rather than an error.
+
+### `repo.head()` → `Head<'_>`
+
+Returns the `HEAD` reference, which can be in one of three states:
+
+- **Symbolic** — HEAD points to a branch that exists.
+- **Unborn** — HEAD points to a branch that has not yet been committed to.
+- **Detached** — HEAD points directly to an object id.
+
+```rust
+let head = repo.head()?;
+
+if head.is_unborn() {
+    println!("repository has no commits yet");
+} else if head.is_detached() {
+    println!("detached HEAD at {}", head.id().expect("has id"));
+} else {
+    println!("on branch {}", head.referent_name().expect("symbolic").as_bstr());
+}
+```
+
+---
+
+## HEAD-specific accessors
+
+These convenience methods on `Repository` peel through HEAD automatically.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `repo.head_id()` | `Result<Id<'_>>` | Peels HEAD to a commit object id. |
+| `repo.head_name()` | `Result<Option<FullName>>` | The branch name HEAD points to, or `None` if detached. |
+| `repo.head_ref()` | `Result<Option<Reference<'_>>>` | The branch ref HEAD points to, or `None` if detached or unborn. |
+| `repo.head_commit()` | `Result<Commit<'_>>` | The commit HEAD resolves to. |
+| `repo.head_tree_id()` | `Result<Id<'_>>` | The root tree id of the HEAD commit. |
+| `repo.head_tree()` | `Result<Tree<'_>>` | The root tree object of the HEAD commit. |
+
+```rust
+let branch_name = repo.head_name()?.expect("not detached").shorten().to_string();
+println!("on branch: {branch_name}"); // e.g. "main"
+```
+
+---
+
+## Iterating references
+
+`repo.references()` returns a `reference::iter::Platform` you use to build iterators.
+
+```rust
+let platform = repo.references()?;
+```
+
+| Method on Platform | Description |
+|--------------------|-------------|
+| `platform.all()` | All references in the repository. |
+| `platform.local_branches()` | References under `refs/heads/`. |
+| `platform.remote_branches()` | References under `refs/remotes/`. |
+| `platform.tags()` | References under `refs/tags/`. |
+| `platform.prefixed(prefix)` | References with an arbitrary prefix. |
+
+Each iterator yields `Result<Reference<'_>, _>`.
+
+```rust
+// Collect all local branch names
+let branches: Vec<String> = repo
+    .references()?
+    .local_branches()?
+    .map(|r| r.map(|r| r.name().shorten().to_string()))
+    .collect::<Result<_, _>>()?;
+
+println!("{branches:?}"); // ["main", "feature/foo", ...]
+```
+
+Call `.peeled()` on the iterator to automatically peel all annotated tags to their targets before yielding.
+
+```rust
+let peeled: Vec<_> = repo
+    .references()?
+    .tags()?
+    .peeled()?
+    .collect::<Result<_, _>>()?;
+```
+
+---
+
+## The `Reference` type
+
+`Reference<'repo>` wraps a `gix_ref::Reference` with repo access for further operations.
+
+### Name access
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `reference.name()` | `&FullNameRef` | The full reference name, e.g. `refs/heads/main`. |
+| `reference.name().shorten()` | `&BStr` | The shortened name, e.g. `main`. |
+| `reference.target()` | `TargetRef<'_>` | The raw target — either a symbolic name or an object id. |
+| `reference.try_id()` | `Option<Id<'repo>>` | The object id this ref directly points to, if not symbolic. |
+| `reference.id()` | `Id<'repo>` | Like `try_id`, but panics if this is a symbolic ref. |
+
+### Peeling
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `reference.peel_to_id()` | `Result<Id<'repo>>` | Follows symrefs and peels annotated tags to the first non-tag object. Mutates `self`. |
+| `reference.peel_to_commit()` | `Result<Commit<'repo>>` | Peels to the first commit. |
+| `reference.peel_to_tree()` | `Result<Tree<'repo>>` | Peels to the first tree. |
+| `reference.peel_to_tag()` | `Result<Tag<'repo>>` | Peels to the first annotated tag. |
+| `reference.into_fully_peeled_id()` | `Result<Id<'repo>>` | Consumes `self` and peels to a non-tag id. |
+| `reference.follow()` | `Option<Result<Reference<'repo>>>` | Follows one level of symbolic indirection, returning the target ref. |
+
+```rust
+let mut tag_ref = repo.find_reference("v1.0")?;
+let commit_id = tag_ref.peel_to_id()?;
+println!("v1.0 points to commit {commit_id}");
+```
+
+---
+
+## The `Head` type
+
+`Head<'repo>` specifically represents the state of `HEAD`.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `head.is_unborn()` | `bool` | `true` if the symbolic target branch has no commits yet. |
+| `head.is_detached()` | `bool` | `true` if HEAD points directly to an object (not a branch). |
+| `head.referent_name()` | `Option<&FullNameRef>` | The branch name HEAD points to symbolically, or `None`. |
+| `head.id()` | `Option<Id<'repo>>` | The object id HEAD points to, or `None` if unborn. |
+| `head.into_peeled_id()` | `Result<Id<'repo>>` | Consumes HEAD and peels to a non-tag object id. |
+| `head.peel_to_commit()` | `Result<Commit<'repo>>` | Peels HEAD to the current commit. |
+| `head.try_into_referent()` | `Option<Reference<'repo>>` | Returns the branch reference HEAD points to, if it exists. |
+
+---
+
+## Rev-parse / revision resolution
+
+Use `repo.rev_parse_single(spec)` to resolve any git revision string to an `Id`.
+
+```rust
+let id = repo.rev_parse_single("HEAD~2")?;
+let id = repo.rev_parse_single("v1.0")?;
+let id = repo.rev_parse_single("abc1234")?;
+```
+
+This supports the full gitrevisions syntax: `HEAD~N`, `ref^`, `@{upstream}`, short hashes, and more.
+
+---
+
+## Creating and editing references
+
+| Method | Description |
+|--------|-------------|
+| `repo.reference(name, target, constraint, log_message)` | Creates a new reference pointing to `target`. |
+| `repo.tag_reference(name, target, constraint)` | Creates a lightweight tag reference. |
+| `repo.edit_reference(edit)` | Applies a single `RefEdit` transaction. |
+| `repo.edit_references(edits)` | Applies multiple `RefEdit` transactions atomically. |
+
+```rust
+use gix::refs::transaction::PreviousValue;
+
+// Create a new branch pointing at HEAD
+let id = repo.head_id()?;
+let reference = repo.reference(
+    "refs/heads/new-branch",
+    id,
+    PreviousValue::MustNotExist,
+    "branch: created new-branch",
+)?;
+println!("created {}", reference.name().as_bstr());
+```

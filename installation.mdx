@@ -1,0 +1,143 @@
+---
+title: "Installation"
+description: "Add gix to your Rust project or install the gitoxide CLI binaries."
+---
+
+<Note>
+  The minimum supported Rust version (MSRV) is **1.82**. This is driven by dependencies like `jiff` and `regex`, and aligns with requirements from downstream consumers such as the Helix editor. The latest stable Rust toolchain always works.
+</Note>
+
+## As a library
+
+Add `gix` to your `Cargo.toml`:
+
+```toml
+[dependencies]
+gix = "0.81"
+```
+
+This pulls in the default feature set, which includes `max-performance-safe`, `comfort`, `basic`, `extras`, `auto-chain-error`, and `sha1`. It is the batteries-included configuration that works without a C compiler.
+
+For library crates that want to keep compile times low and avoid pulling in unused functionality, start with default features disabled and enable only what you need:
+
+```toml
+[dependencies]
+gix = { version = "0.81", default-features = false, features = ["sha1"] }
+```
+
+### Feature flags
+
+`gix` uses Cargo feature flags to control which capabilities are compiled in. The table below covers the most important ones.
+
+| Feature | Description |
+|---|---|
+| `default` | Enables `max-performance-safe`, `comfort`, `basic`, `extras`, `auto-chain-error`, and `sha1`. |
+| `sha1` | Enable SHA-1 hash support throughout the `gix` stack. Required — at least one hash algorithm must be enabled. |
+| `max-performance-safe` | Enables parallelism and LRU pack caches. No C toolchain required. |
+| `max-performance` | Alias for `max-performance-safe`. |
+| `comfort` | Adds human-readable units to progress output (bytes, human numbers). |
+| `basic` | Bundle: `blob-diff`, `revision`, `index`. |
+| `extras` | Bundle: worktree stream/archive, revparse-regex, mailmap, excludes, attributes, credentials, interrupt, status, dirwalk, blame. |
+| `sha1` | Enable SHA-1 hashing across the full crate graph. |
+| `attributes` | Query `.gitattributes` and `.gitignore`; enables pathspecs, worktree checkouts, filter pipelines, and submodule support. |
+| `credentials` | Access credential helpers for URL-based authentication. |
+| `status` | Obtain information similar to `git status`. |
+| `dirwalk` | Directory walks with Git-style annotations. |
+| `index` | Read and write `.git/index` files. |
+| `excludes` | Query exclude / ignore information from a worktree stack. |
+| `revparse-regex` | Enable regex syntax in revspecs (e.g. `@^{/^.*fix}`). Without this flag, only substring search is available. |
+| `mailmap` | Resolve committer and author names via `.mailmap`. |
+| `blame` | `git blame`-style line attribution. |
+| `merge` | Three-way file merge (blobs and trees). Requires Rust 1.75+ via the `need-more-recent-msrv` bundle. |
+| `blocking-http-transport-curl` | HTTPS transport via `curl`. Requires a C toolchain. |
+| `blocking-http-transport-curl-rustls` | Same as above, but uses `rustls` instead of OpenSSL. |
+| `blocking-http-transport-reqwest-rust-tls` | HTTPS transport via `reqwest` with `rustls`. Pure Rust. |
+| `serde` | Derive `Serialize` / `Deserialize` for data structures across the crate graph. |
+| `parallel` | Make data structures `Send + Sync` and enable multi-threaded algorithms. |
+| `progress-tree` | Re-export the `prodash` progress-tree root for displaying progress in applications. |
+
+<Tip>
+  Library authors should use `default-features = false` and opt in to only the components they need. This keeps compile times short and avoids pulling in transitive C dependencies for end users who don't need network access.
+</Tip>
+
+## Installing the CLI
+
+The `gitoxide` crate provides two binaries: `gix` (plumbing) and `ein` (porcelain).
+
+<CodeGroup>
+
+```bash Default (max) build
+# Fastest binaries — requires cmake and a C compiler for OpenSSL
+cargo install gitoxide
+```
+
+```bash Pure-Rust build
+# No C toolchain needed. Uses Rust's HTTP implementation.
+# Recommended if you hit build failures on your platform.
+cargo install gitoxide --locked --no-default-features --features max-pure
+```
+
+```bash Lean build
+# Smaller binaries and faster build times.
+# Trades a less-fancy CLI for reduced size.
+cargo install gitoxide --locked --no-default-features --features lean
+```
+
+```bash Latest from git
+# Install the unreleased development version directly from GitHub.
+cargo install --git https://github.com/GitoxideLabs/gitoxide gitoxide
+```
+
+</CodeGroup>
+
+### Binary releases
+
+If you have [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall) installed, you can fetch a pre-compiled binary release without compiling from source:
+
+```bash
+cargo install cargo-binstall && cargo binstall gitoxide
+```
+
+Pre-built binaries for Linux, macOS, and Windows are also available on the [GitHub releases page](https://github.com/GitoxideLabs/gitoxide/releases).
+
+### Package managers
+
+<CodeGroup>
+
+```bash Arch Linux
+pacman -S gitoxide
+```
+
+```bash Exherbo Linux
+cave resolve -x repository/rust
+cave resolve -x gitoxide
+```
+
+</CodeGroup>
+
+### Build failures
+
+On some platforms (notably Fedora), OpenSSL may fail to build because `perl` is missing:
+
+```bash
+dnf install perl
+```
+
+If you continue to see C-toolchain related failures, use the pure-Rust build shown above — it avoids these issues entirely.
+
+### Docker
+
+For CI/CD pipelines that need repository cloning, you can build a Docker image:
+
+```bash
+docker build -f etc/docker/Dockerfile.alpine -t gitoxide:latest --compress . --target=pipeline
+```
+
+Then copy the binaries into your own image:
+
+```dockerfile
+COPY --from gitoxide:latest /bin/gix /usr/local/bin/
+COPY --from gitoxide:latest /bin/ein /usr/local/bin/
+
+RUN /usr/local/bin/gix clone --depth 1 https://github.com/GitoxideLabs/gitoxide gitoxide
+```

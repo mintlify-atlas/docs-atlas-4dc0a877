@@ -1,0 +1,204 @@
+---
+title: "Remotes"
+description: "Working with remote repositories — listing, connecting, fetching, and cloning."
+---
+
+A `Remote` represents a configured connection to another git repository. In `gix`, remotes can be loaded from the repository's configuration (`origin`, `upstream`, etc.) or created on the fly from a URL.
+
+Network operations require either the `blocking-network-client` or `async-network-client` feature flag.
+
+---
+
+## Listing remotes
+
+### `repo.remote_names()` → `remote::Names<'_>`
+
+Returns a sorted set of all symbolic remote names read from trusted configuration sections.
+
+```rust
+let names: Vec<String> = repo
+    .remote_names()
+    .into_iter()
+    .map(|name| name.to_string())
+    .collect();
+
+println!("{names:?}"); // ["origin", "upstream"]
+```
+
+`remote::Names<'_>` is a `BTreeSet<Cow<'_, BStr>>`.
+
+### `repo.remote_default_name(direction)` → `Option<Cow<'_, BStr>>`
+
+Determines the default remote for a given operation direction:
+
+- **Fetch**: the only configured remote, or `origin` if multiple exist.
+- **Push**: the `remote.pushDefault` config key, then falls back to the fetch rules.
+
+```rust
+use gix::remote::Direction;
+
+if let Some(name) = repo.remote_default_name(Direction::Fetch) {
+    println!("default fetch remote: {name}");
+}
+```
+
+---
+
+## Finding configured remotes
+
+### `repo.find_remote(name)` → `Remote<'_>`
+
+Returns the named remote from config, or an error if it does not exist.
+
+```rust
+let remote = repo.find_remote("origin")?;
+println!("name: {}", remote.name().expect("named").as_bstr());
+```
+
+### `repo.try_find_remote(name)` → `Option<Result<Remote<'_>>>`
+
+Like `find_remote`, but returns `None` when no configuration exists for the given name.
+
+### `repo.find_default_remote(direction)` → `Option<Result<Remote<'_>>>`
+
+Finds the default remote for the given direction, as determined by `remote_default_name()`.
+
+### `repo.find_fetch_remote(name_or_url)` → `Remote<'_>`
+
+Emulates what `git fetch <remote>` does: accepts a remote name, a URL, or `None` to auto-detect the appropriate remote.
+
+```rust
+// Fetch from origin (auto-detected)
+let remote = repo.find_fetch_remote(None)?;
+
+// Fetch from a specific remote by name
+let remote = repo.find_fetch_remote(Some("upstream".into()))?;
+```
+
+---
+
+## Ad-hoc remotes from URLs
+
+### `repo.remote_at(url)` → `Remote<'_>`
+
+Creates an in-memory remote from a URL without any configuration entry. Useful for one-off operations.
+
+```rust
+let remote = repo.remote_at("https://github.com/owner/repo")?;
+
+assert!(remote.name().is_none());
+assert_eq!(
+    remote.url(gix::remote::Direction::Fetch).unwrap().to_bstring(),
+    "https://github.com/owner/repo"
+);
+```
+
+### `repo.remote_at_without_url_rewrite(url)` → `Remote<'_>`
+
+Like `remote_at`, but skips URL rewrite rules. Use this to create a remote first, then apply rewrites selectively with `remote.rewrite_urls()`.
+
+---
+
+## The `Remote` type
+
+`Remote<'repo>` holds URL and refspec configuration for a remote.
+
+### Access methods
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `remote.name()` | `Option<&remote::Name<'static>>` | The symbolic name (`"origin"`), or `None` for ad-hoc remotes. |
+| `remote.url(direction)` | `Option<&gix_url::Url>` | The fetch or push URL (after applying `insteadOf` rewrites). |
+| `remote.refspecs(direction)` | `&[RefSpec]` | The fetch or push refspecs configured for this remote. |
+| `remote.fetch_tags()` | `remote::fetch::Tags` | How tags are handled during fetches. |
+
+```rust
+let remote = repo.find_remote("origin")?;
+
+if let Some(url) = remote.url(gix::remote::Direction::Fetch) {
+    println!("fetch url: {url}");
+}
+
+let specs = remote.refspecs(gix::remote::Direction::Fetch);
+println!("{} fetch refspecs", specs.len());
+```
+
+### Modification methods
+
+| Method | Description |
+|--------|-------------|
+| `remote.replace_refspecs(specs, direction)` | Replaces the current refspecs for a direction. |
+| `remote.rewrite_urls()` | Applies `url.<base>.insteadOf` and `pushInsteadOf` rules to the stored URLs. |
+| `remote.with_fetch_tags(tags)` | Sets the tag-fetching behavior. |
+
+---
+
+## Connecting to a remote
+
+Requires `blocking-network-client` or `async-network-client` feature.
+
+### `remote.connect(direction)` → `Connection<'_, 'repo, _>`
+
+Establishes a transport-level connection to the remote URL for the given direction.
+
+```rust
+use gix::remote::Direction;
+
+let remote = repo.find_remote("origin")?;
+let connection = remote.connect(Direction::Fetch).await?;
+```
+
+The connection uses the `protocol.version` configuration key (default: 2) and handles authentication according to credential helper configuration.
+
+---
+
+## Cloning
+
+Use the top-level `gix::prepare_clone` and `gix::prepare_clone_bare` functions to clone a repository. These return a `clone::PrepareFetch` builder.
+
+```rust
+let mut prepare = gix::prepare_clone(
+    "https://github.com/owner/repo",
+    "/tmp/local-clone",
+)?;
+
+// Optionally configure before fetching
+// prepare.with_shallow(...)
+
+let (repo, _outcome) = prepare.fetch_then_checkout(
+    gix::progress::Discard,
+    &std::sync::atomic::AtomicBool::new(false),
+)?;
+```
+
+For bare clones:
+
+```rust
+let mut prepare = gix::prepare_clone_bare(
+    "https://github.com/owner/repo",
+    "/tmp/local-clone.git",
+)?;
+
+let (repo, _outcome) = prepare.fetch_then_checkout(
+    gix::progress::Discard,
+    &std::sync::atomic::AtomicBool::new(false),
+)?;
+```
+
+---
+
+## Feature flags
+
+Transport feature flags control which protocols are available:
+
+| Feature | Protocol |
+|---------|----------|
+| `blocking-network-client` | SSH, HTTPS (blocking I/O) |
+| `async-network-client` | SSH, HTTPS (async I/O) |
+| `async-network-client-async-std` | Async with `async-std` runtime |
+
+Without one of these features, `Remote::connect()` is not available. Only local (`file://`) transports and in-process operations work.
+
+<Note>
+The `prepare_clone` and `prepare_clone_bare` top-level functions automatically use configuration from the system git installation (`git_binary` config) to ensure authentication options (e.g. SSH keys, credential helpers) are honored.
+</Note>

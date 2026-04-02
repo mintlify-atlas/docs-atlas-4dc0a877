@@ -1,0 +1,95 @@
+---
+title: "Pack files and object database"
+description: "The gix-odb and gix-pack plumbing crates for low-level object storage access."
+---
+
+The object database (ODB) is how git stores every blob, tree, commit, and tag. Most applications interact with it through `repo.find_object()`, but the plumbing crates `gix-odb` and `gix-pack` are available when you need lower-level control.
+
+## High-level access via `gix`
+
+The `gix` crate re-exports `gix_odb` as `gix::odb`, and the object database handle is accessible on any `Repository`:
+
+```rust
+// Access the ODB handle directly
+let odb: &gix::OdbHandle = &repo.objects;
+
+// The idiomatic way to look up an object
+let mut buf = Vec::new();
+let object = repo.find_object(id)?;
+```
+
+`gix::OdbHandle` is a type alias for `gix_odb::memory::Proxy<gix_odb::Handle>`, and `gix::OdbHandleArc` is the thread-safe counterpart backed by `Arc`.
+
+The pack re-export is available at `gix::odb::pack`, which maps to `gix_pack`.
+
+## Object cache
+
+For workloads that access the same objects repeatedly, enable the in-memory LRU cache on the repository:
+
+```rust
+// Allow up to 64 MiB of cached object data
+repo.object_cache_size(64 * 1024 * 1024);
+```
+
+The cache is a memory-capped LRU keyed by object id. On a cache miss, gitoxide falls back to pack lookup, which has its own small fixed-size delta-base cache. Use the `cache-efficiency-debug` Cargo feature to measure hit rates — a cache that is hit less than 50% of the time can hurt more than it helps.
+
+The underlying type is `gix_odb::Cache<S>`, which wraps any object store with configurable pack and object caches.
+
+## `gix_odb::Handle`
+
+`gix_odb::Handle` (aliased as `gix_odb::Handle` = `Cache<store::Handle<OwnShared<Store>>>`) exposes:
+
+- **Finding objects** — `handle.find(&id, &mut buf)?` returns a `gix_object::Data` value with the raw bytes and object kind.
+- **Inspecting headers** — `handle.header(&id)?` returns size and kind without decoding the full object.
+- **Writing loose objects** — `handle.write_buf(kind, data)?` stores a new object and returns its id.
+- **Loose and packed storage** — the store transparently searches loose objects first, then pack files, and follows `alternates` files.
+
+## Pack files: `gix_pack::data::File`
+
+A pack data file stores delta-compressed object data. Open one directly when you need to stream or inspect raw pack contents:
+
+```rust
+use gix_pack::data::File;
+
+let pack = File::at(path, gix_hash::Kind::Sha1)?;
+```
+
+`gix_pack::data::File` provides iteration over pack entries and resolving delta chains.
+
+## Pack indexes: `gix_pack::index::File`
+
+A pack index (`.idx`) maps object ids to offsets within the pack data file:
+
+```rust
+use gix_pack::index::File;
+
+let index = File::at(path, gix_hash::Kind::Sha1)?;
+let entry = index.lookup(oid);
+```
+
+## `gix_pack::Bundle`
+
+`Bundle` pairs a `data::File` with its `index::File` for convenient access — finding objects, verifying integrity, and building delta trees:
+
+```rust
+let bundle = gix_pack::Bundle {
+    pack: data::File::at(pack_path, hash_kind)?,
+    index: index::File::at(index_path, hash_kind)?,
+};
+
+let mut buf = Vec::new();
+bundle.find(oid, &mut buf)?;
+```
+
+## Multi-pack indexes
+
+`gix_pack::multi_index::File` supports the multi-pack-index format (MIDX), which provides a single index over multiple pack files. The `gix_odb::Store` uses this automatically when available.
+
+## When to use the plumbing crates directly
+
+Most code should call `repo.find_object()` and let `gix` manage caches and pack selection. Reach for the plumbing crates when:
+
+- Building performance-critical tooling that needs streaming pack access without full repository setup.
+- Writing a pack generator or verifier (use `gix_pack::Bundle::verify_integrity()`).
+- Implementing bulk operations over raw pack entries where object-level abstraction adds overhead.
+- Constructing a custom `gix_odb::Store` with non-default slot counts or replacement maps via `gix_odb::at_opts()`.

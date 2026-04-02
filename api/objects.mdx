@@ -1,0 +1,242 @@
+---
+title: "Objects"
+description: "Git object types in gix: finding, decoding, and working with commits, trees, blobs, and tags."
+---
+
+Git objects are the fundamental data units in a repository: commits, trees, blobs, and annotated tags. In `gix`, objects are always "attached" to a `Repository` (giving them access to the ODB for further lookups), or "detached" when you need to move them across threads.
+
+## Object kinds
+
+The `gix::object::Kind` enum (re-exported from `gix_object`) represents the four git object types:
+
+```rust
+use gix::objs::Kind;
+
+match object.kind {
+    Kind::Commit => { /* ... */ }
+    Kind::Tree   => { /* ... */ }
+    Kind::Blob   => { /* ... */ }
+    Kind::Tag    => { /* ... */ }
+}
+```
+
+---
+
+## Finding objects
+
+All of the following are methods on `Repository`.
+
+### `repo.find_object(id)` → `Object<'_>`
+
+Looks up any object by id and returns it fully decoded. Returns an error if the object is not found.
+
+```rust
+let object = repo.find_object(repo.head_id()?)?;
+assert_eq!(object.kind, gix::objs::Kind::Commit);
+```
+
+### `repo.try_find_object(id)` → `Option<Object<'_>>`
+
+Like `find_object`, but returns `None` instead of an error when the object is absent.
+
+### `repo.find_commit(id)` → `Commit<'_>`
+
+Finds an object and asserts it is a commit, returning a typed `Commit`.
+
+```rust
+let commit = repo.find_commit(repo.head_id()?)?;
+println!("{}", commit.message_raw()?);
+```
+
+### `repo.find_tree(id)` → `Tree<'_>`
+
+Finds an object and asserts it is a tree.
+
+### `repo.find_blob(id)` → `Blob<'_>`
+
+Finds an object and asserts it is a blob.
+
+### `repo.find_tag(id)` → `Tag<'_>`
+
+Finds an object and asserts it is an annotated tag.
+
+### `repo.find_header(id)` → `Header`
+
+Returns the kind and size of an object without fully decoding it. Cheaper than `find_object` when you only need metadata.
+
+```rust
+let header = repo.find_header(repo.head_id()?)?;
+assert_eq!(header.kind(), gix::objs::Kind::Commit);
+```
+
+### `repo.has_object(id)` → `bool`
+
+Returns `true` if the object exists in the database, without decoding it.
+
+---
+
+## The `Object` type
+
+`Object<'repo>` is a generic decoded object with repo access.
+
+| Field / Method | Description |
+|----------------|-------------|
+| `object.id` | The `ObjectId` of this object. |
+| `object.kind` | The `Kind` enum value. |
+| `object.data` | The raw decoded bytes. |
+| `object.id()` | Returns an attached `Id<'repo>`. |
+| `object.into_commit()` | Converts to `Commit`, panicking if not a commit. |
+| `object.into_tree()` | Converts to `Tree`, panicking if not a tree. |
+| `object.into_blob()` | Converts to `Blob`, panicking if not a blob. |
+| `object.into_tag()` | Converts to `Tag`, panicking if not a tag. |
+| `object.try_into_commit()` | Returns `Err` instead of panicking on wrong kind. |
+| `object.try_into_tree()` | Returns `Err` instead of panicking on wrong kind. |
+| `object.try_into_blob()` | Returns `Err` instead of panicking on wrong kind. |
+| `object.try_into_tag()` | Returns `Err` instead of panicking on wrong kind. |
+| `object.detach()` | Severs the repo reference, producing `ObjectDetached`. |
+
+```rust
+let object = repo.find_object(repo.head_id()?)?;
+let commit = object.into_commit();
+println!("{}", commit.message_raw()?);
+```
+
+---
+
+## Commits
+
+`Commit<'repo>` gives typed access to commit fields.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `commit.decode()` | `Result<CommitRef<'_>>` | Fully parse the commit into `gix_object::CommitRef`, borrowing from the internal buffer. |
+| `commit.message_raw()` | `Result<&BStr>` | The raw commit message bytes. |
+| `commit.message()` | `Result<MessageRef<'_>>` | Parsed message with `title` and `body` fields. |
+| `commit.tree_id()` | `Result<Id<'repo>>` | The object id of the root tree. |
+| `commit.tree()` | `Result<Tree<'repo>>` | Looks up and returns the root tree object. |
+| `commit.parent_ids()` | `impl Iterator<Item = Id<'repo>>` | Iterator over parent commit ids. |
+| `commit.author()` | `Result<SignatureRef<'_>>` | The author signature (name, email, time). |
+| `commit.committer()` | `Result<SignatureRef<'_>>` | The committer signature. |
+| `commit.time()` | `Result<Time>` | The committer timestamp. |
+| `commit.short_id()` | `Result<Prefix>` | Shortened object id respecting `core.abbrev`. |
+| `commit.id()` | `Id<'repo>` | The commit's object id, attached to the repo. |
+| `commit.ancestors()` | `revision::walk::Platform<'repo>` | Platform for walking commit history. |
+
+```rust
+let commit = repo.head_commit()?;
+let decoded = commit.decode()?;
+println!("author: {}", decoded.author);
+println!("tree: {}", commit.tree_id()?);
+
+for parent_id in commit.parent_ids() {
+    println!("parent: {parent_id}");
+}
+```
+
+---
+
+## Trees
+
+`Tree<'repo>` represents a directory listing in git.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `tree.decode()` | `Result<TreeRef<'_>>` | Parses the tree into an object with direct entry access. |
+| `tree.iter()` | `impl Iterator<Item = Result<EntryRef<'_, '_>>>` | Iterates over immediate entries (files and subdirectories). |
+| `tree.find_entry(name)` | `Option<EntryRef<'_, '_>>` | Finds an entry by exact name. |
+| `tree.lookup_entry(path_components)` | `Result<Option<Entry<'repo>>>` | Follows path components into subtrees to find a nested entry. |
+| `tree.lookup_entry_by_path(relative_path)` | `Result<Option<Entry<'repo>>>` | Like `lookup_entry` but accepts a `std::path::Path`. |
+| `tree.id()` | `Id<'repo>` | The tree's object id. |
+
+Each `EntryRef` exposes:
+
+| Method / Field | Description |
+|----------------|-------------|
+| `entry.inner.filename` | Filename as `&BStr`. |
+| `entry.inner.mode()` | Entry mode (`EntryMode` — regular file, executable, symlink, tree, etc.). |
+| `entry.inner.oid` | The object id of this entry's content. |
+
+```rust
+let tree = repo.head_tree()?;
+
+for entry in tree.iter() {
+    let entry = entry?;
+    println!("{:?} {} {}", entry.inner.mode(), entry.inner.filename, entry.inner.oid);
+}
+
+// Look up a specific entry
+if let Some(entry) = tree.find_entry("Cargo.toml") {
+    println!("found: {}", entry.inner.filename);
+}
+
+// Navigate into subdirectories
+let entry = tree.lookup_entry_by_path("src/lib.rs")?;
+```
+
+---
+
+## Blobs
+
+`Blob<'repo>` provides direct access to file contents.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `blob.id` | `ObjectId` | The blob's object id. |
+| `blob.data` | `Vec<u8>` | The raw file contents. |
+
+```rust
+let blob = repo.find_blob(some_blob_id)?;
+println!("size: {} bytes", blob.data.len());
+let content = std::str::from_utf8(&blob.data)?;
+```
+
+---
+
+## The `Id` type
+
+`Id<'repo>` is an `ObjectId` that carries a reference to its repository. It is the primary way to perform further lookups without passing the repo around separately.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `id.object()` | `Result<Object<'repo>>` | Finds and returns the object for this id. |
+| `id.header()` | `Result<Header>` | Returns kind and size without full decoding. |
+| `id.shorten()` | `Result<Prefix>` | Produces a shortened hex prefix respecting `core.abbrev`. |
+| `id.shorten_or_id()` | `Prefix` | Like `shorten`, but falls back to the full id on error. |
+| `id.detach()` | `ObjectId` | Severs the repo reference. |
+| `id.ancestors()` | `revision::walk::Platform<'repo>` | Walk the commit graph from this id. |
+
+```rust
+let id = repo.head_id()?;
+let object = id.object()?;
+let short = id.shorten()?;
+println!("short hash: {short}");
+```
+
+### `ObjectId`
+
+`gix::ObjectId` (from `gix::hash`) is the raw 20-byte (SHA-1) or 32-byte (SHA-256) hash without any repo attachment. Use it for storage or cross-thread transfer.
+
+```rust
+use gix::ObjectId;
+
+let raw_id: ObjectId = id.detach();
+// Attach it again when you have a repo:
+let attached = raw_id.attach(&repo);
+```
+
+---
+
+## Writing objects
+
+| Method | Description |
+|--------|-------------|
+| `repo.write_object(obj)` | Writes any type implementing `WriteTo` to the ODB. |
+| `repo.write_blob(bytes)` | Writes raw bytes as a blob. De-duplicates by pre-hashing. |
+| `repo.write_blob_stream(reader)` | Reads from an `io::Read` and writes as a blob. |
+| `repo.empty_tree()` | Returns the well-known empty tree object. |
+| `repo.empty_blob()` | Returns the well-known empty blob object. |
+
+```rust
+let blob_id = repo.write_blob(b"hello world")?;
+assert_eq!(repo.find_blob(blob_id)?.data, b"hello world");
+```

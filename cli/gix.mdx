@@ -1,0 +1,127 @@
+---
+title: "gix CLI"
+description: "The gix plumbing CLI for inspecting and manipulating git repositories during development."
+---
+
+`gix` is a low-level plumbing CLI for git repositories. Its primary audience is developers working on or validating the gitoxide library itself. Performance and efficiency are central goals.
+
+<Warning>
+  The `gix` CLI is explicitly unstable. Its interface can change without notice. Do not rely on it in scripts or automated workflows.
+</Warning>
+
+## Installation
+
+See the [installation](/installation) page for setup instructions.
+
+## Usage
+
+```bash
+gix [global-options] <subcommand> [subcommand-options]
+```
+
+Run `gix --help` to discover all available subcommands, or `gix <subcommand> --help` for subcommand-specific options.
+
+## Global flags
+
+| Flag | Short | Description |
+|------|-------|-------------|
+| `--repository <PATH>` | `-r` | Path to the repository (default: `.`) |
+| `--config <KEY=VALUE>` | `-c` | Set a configuration value, e.g. `core.abbrev=8` or `remote.origin.url=foo` |
+| `--threads <N>` | `-t` | Number of threads to use; `0` means no limit (uses all logical cores) |
+| `--verbose` | `-v` | Display verbose messages and progress information |
+| `--no-verbose` | | Turn off verbose output for commands that show it by default |
+| `--progress` | | Bring up a terminal UI displaying progress visually |
+| `--progress-keep-open` | | Keep the progress TUI open after completion |
+| `--format <FORMAT>` | `-f` | Output format for statistics (default: `human`) |
+| `--object-hash <KIND>` | | Object hash format to use when reading or writing files |
+| `--strict` | `-s` | Treat malformed configuration as errors instead of silently applying defaults |
+
+## Subcommands
+
+| Subcommand | Description |
+|------------|-------------|
+| `archive` | Create worktree archives (tar, tar.gz, zip) |
+| `branch` | Interact with branches |
+| `clean` | Remove untracked files from the working tree |
+| `commit-graph` | Interact with commit-graph files |
+| `odb` | Interact with the object database |
+| `fsck` | Check for missing objects |
+| `tree` | Inspect tree objects |
+| `commit` | Inspect commit objects (verify, sign, describe) |
+| `tag` | Interact with tag objects |
+| `verify` | Verify the integrity of the entire repository |
+| `revision` | Query and obtain information about revisions |
+| `credential` | Credential helper (fill, approve, reject) |
+| `fetch` | Fetch data from a remote |
+| `clone` | Clone a repository into a new directory |
+| `mailmap` | Inspect and validate mailmap entries |
+| `remote` | Interact with remote hosts |
+| `attributes` | Interact with `.gitattributes` files |
+| `exclude` | Interact with `.gitignore` / exclude files |
+| `index` | Inspect or create a worktree index |
+| `submodule` | Interact with submodules |
+| `cat` | Print a git object by revspec to stdout |
+| `status` | Compute repository status, similar to `git status` |
+| `config` | Print or filter configuration entries |
+| `merge-base` | Calculate all merge-bases between commits |
+| `merge` | Perform file, tree, or commit merges |
+| `diff` | Print changes between two objects (trees or files) |
+| `log` | List commits, optionally filtered by path |
+| `worktree` | List and inspect worktrees |
+| `blame` | Blame lines in a file |
+| `is-clean` | Exit with an error if the repository has changes |
+| `is-changed` | Exit with an error if the repository has no changes |
+| `config-tree` | Show which git configuration values are in use |
+| `env` | Print paths relevant to the Git installation |
+| `free` | Subcommands that require no git repository |
+| `completions` | Generate shell completions |
+
+## Examples
+
+Resolve a rev-spec and print the object name:
+
+```bash
+gix revision resolve HEAD~3
+```
+
+Show the commit-graph list from `HEAD`:
+
+```bash
+gix commit-graph list
+```
+
+Check repository status in porcelain v2 format:
+
+```bash
+gix status --format porcelain-v2
+```
+
+Diff two trees:
+
+```bash
+gix diff tree HEAD~1 HEAD
+```
+
+Blame a file, restricted to lines 10–40:
+
+```bash
+gix blame -L 10,40 src/main.rs
+```
+
+Fetch from the default remote without writing any changes:
+
+```bash
+gix fetch --dry-run
+```
+
+Clone a repository shallowly (last 5 commits):
+
+```bash
+gix clone --depth 5 https://github.com/GitoxideLabs/gitoxide
+```
+
+Generate shell completions for zsh:
+
+```bash
+gix completions --shell zsh
+```

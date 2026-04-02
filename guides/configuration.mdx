@@ -1,0 +1,173 @@
+---
+title: "Git configuration"
+description: "Read and query git configuration using gix's config snapshot API."
+---
+
+## Accessing the configuration
+
+`repo.config_snapshot()` returns a point-in-time view of the merged configuration.
+It is cheap to call and reflects whatever was loaded when the repository was opened.
+
+```rust
+let repo = gix::open(".")?;
+let config = repo.config_snapshot();
+```
+
+Call `repo.reload()` to re-read configuration files from disk, then take a new
+snapshot.
+
+## Reading values
+
+### Strings
+
+```rust
+// Returns Option<Cow<BStr>>
+if let Some(url) = config.string_by_key("remote.origin.url") {
+    println!("origin URL: {url}");
+}
+
+// Section + key (no subsection)
+if let Some(val) = config.string("core.autocrlf") {
+    println!("autocrlf: {val}");
+}
+```
+
+### Booleans
+
+```rust
+if let Some(bare) = config.boolean("core.bare") {
+    println!("is bare: {bare}");
+}
+```
+
+### Multi-value keys
+
+Some keys can appear multiple times (e.g., `core.hooksPath` from multiple
+included files). Retrieve all values with:
+
+```rust
+if let Some(values) = config.strings("remote.origin.fetch") {
+    for spec in values {
+        println!("fetch refspec: {spec}");
+    }
+}
+```
+
+### Section + subsection syntax
+
+Use dot-separated notation to address subsections:
+
+```rust
+// [remote "origin"]
+//     url = https://example.com/repo.git
+let url = config.string_by_key("remote.origin.url");
+
+// [branch "main"]
+//     remote = origin
+let remote_name = config.string_by_key("branch.main.remote");
+```
+
+## Reading remote URL — a complete example
+
+```rust
+fn print_origin_url(repo_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let repo = gix::open(repo_path)?;
+    let config = repo.config_snapshot();
+
+    if let Some(url) = config.string_by_key("remote.origin.url") {
+        println!("origin URL: {url}");
+    } else {
+        println!("no origin configured");
+    }
+
+    Ok(())
+}
+```
+
+## Configuration file precedence
+
+gix loads and merges configuration in the same order as git, from lowest to
+highest priority:
+
+1. **System** — `$(prefix)/etc/gitconfig`
+2. **Global** — `~/.gitconfig` (or `$XDG_CONFIG_HOME/git/config`)
+3. **Local** — `.git/config` inside the repository
+4. **Worktree** — `.git/config.worktree` (if extensions.worktreeConfig is set)
+5. **CLI/API overrides** — values injected programmatically via `open::Options`
+
+Higher-priority sources shadow lower-priority ones for the same key.
+
+## Conditional includes
+
+`includeIf "gitdir:..."` directives in config files are processed automatically
+during repository opening. You do not need to handle them manually.
+
+## Loading the git binary's bundled config
+
+By default, the configuration shipped with the `git` binary installation is not
+loaded (it requires executing `git --exec-path` once). Enable it via
+`open::Options`:
+
+```rust
+use gix::open;
+use gix_sec::trust::DefaultForLevel;
+
+let mut opts = open::Options::default_for_level(gix_sec::Trust::Full);
+opts.permissions.config.git_binary = true;
+
+let repo = gix::open_opts("/path/to/repo", opts)?;
+```
+
+<Tip>
+`gix::prepare_clone` and `gix::prepare_clone_bare` already enable `git_binary`
+configuration by default, so credential helpers work out of the box during clones.
+</Tip>
+
+## Platform-specific defaults
+
+gix sets certain defaults automatically to match git's behaviour on each platform:
+
+| Setting | Unix | Windows |
+|---|---|---|
+| `core.fileMode` | `true` | `false` |
+| `core.autocrlf` | `false` | `true` |
+| `core.symlinks` | probed | probed |
+
+These are applied during repository initialisation and before reading user
+configuration, so they can be overridden by any configuration file.
+
+## Environment variable overrides
+
+Git supports injecting config at runtime via environment variables:
+
+| Variable | Description |
+|---|---|
+| `GIT_CONFIG_COUNT` | Number of key/value pairs to inject |
+| `GIT_CONFIG_KEY_n` | Key for pair `n` (0-indexed) |
+| `GIT_CONFIG_VALUE_n` | Value for pair `n` |
+
+These are respected when `permissions.config.env` is enabled (the default).
+
+## Mutable snapshots
+
+To modify configuration in memory for the lifetime of a transaction, use
+`config_snapshot_mut()`. Changes are applied to the repository when the
+returned guard is dropped, but are not written to disk:
+
+```rust
+let mut repo = gix::open(".")?;
+{
+    let mut config = repo.config_snapshot_mut();
+    config.set_value(&gix::config::tree::User::EMAIL, "override@example.com")?;
+}
+// config changes are now live in `repo`
+```
+
+## Low-level config parsing
+
+For parsing standalone config files without a repository, use `gix_config::File`
+directly (re-exported as `gix::config::File` when using the plumbing crates):
+
+```rust
+let file = gix_config::File::from_path_no_includes("/some/config", gix_config::Source::Local)?;
+```

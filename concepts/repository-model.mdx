@@ -1,0 +1,150 @@
+---
+title: "Repository model"
+description: "The Repository struct is your entry point to all git operations in gix."
+---
+
+Every operation in `gix` flows through a [`Repository`](https://docs.rs/gix/latest/gix/struct.Repository.html). It holds handles to the object database, the reference store, and cached configuration, and it exposes methods for reading commits, walking history, resolving references, and more.
+
+## Obtaining a repository
+
+There are four primary ways to get a `Repository`:
+
+### Open an existing repository
+
+```rust
+let repo = gix::open("/path/to/repo")?;
+```
+
+Opens the repository at the given path. The path can point to the worktree root or directly to the `.git` directory.
+
+### Discover by walking up
+
+```rust
+let repo = gix::discover(".")?;
+```
+
+Starting from the given directory, walks up through parent directories until a git repository is found. Useful when you don't know the exact location of the repository root.
+
+```rust
+assert_eq!(repo.kind(), gix::repository::Kind::Common);
+assert_eq!(repo.head_name()?.expect("born").shorten(), "main");
+```
+
+### Initialize a new repository
+
+```rust
+// With a worktree
+let repo = gix::init("/path/to/new/repo")?;
+
+// Bare (no worktree)
+let repo = gix::init_bare("/path/to/new/repo.git")?;
+
+assert!(repo.git_dir().is_dir());
+assert!(repo.head()?.is_unborn());
+```
+
+### Clone from a remote
+
+```rust
+// Prepare a clone (with worktree)
+let mut prepare = gix::prepare_clone("https://github.com/example/repo", "/local/path")?;
+let (repo, _outcome) = prepare.fetch_then_checkout(
+    gix::progress::Discard,
+    &std::sync::atomic::AtomicBool::new(false),
+)?;
+
+// Bare clone
+let mut prepare = gix::prepare_clone_bare("https://github.com/example/repo", "/local/path")?;
+```
+
+## Bare vs non-bare repositories
+
+Use `repo.kind()` to check what kind of repository you have:
+
+```rust
+match repo.kind() {
+    gix::repository::Kind::Common => {
+        // Ordinary repository with a worktree
+    }
+    gix::repository::Kind::Submodule => {
+        // Submodule whose .git lives in the parent's .git/modules/
+    }
+    gix::repository::Kind::LinkedWorkTree => {
+        // Linked worktree (git worktree add)
+    }
+}
+```
+
+For bare repositories, `repo.workdir_path("some/file")` returns `None`:
+
+```rust
+if let Some(workdir) = repo.workdir() {
+    // non-bare: workdir is the root of the checked-out files
+} else {
+    // bare: no worktree
+}
+```
+
+## Thread-safe wrapper
+
+`Repository` is not `Sync`. To share repository access across threads, convert it to a `ThreadSafeRepository` and create a per-thread handle:
+
+```rust
+let repo = gix::open("/path/to/repo")?;
+let ts_repo = repo.into_sync(); // ThreadSafeRepository: Send + Sync
+
+std::thread::spawn(move || {
+    let repo = ts_repo.to_thread_local(); // Repository for this thread
+    let head = repo.head_commit()?;
+    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(head.id)
+});
+```
+
+`ThreadSafeRepository` holds shared ownership of the underlying stores. Each call to `to_thread_local()` creates a `Repository` with its own private buffer pool.
+
+## Object caching
+
+By default, `Repository` does not cache objects in memory. For workloads that access the same objects repeatedly (such as traversing a commit graph), enabling the object cache can significantly improve performance:
+
+```rust
+let mut repo = gix::open("/path/to/repo")?;
+
+// Enable a memory-capped LRU cache sized in bytes
+repo.object_cache_size(32 * 1024 * 1024); // 32 MB
+
+// Disable the cache
+repo.object_cache_size(None);
+```
+
+The cache stores decoded object data keyed by object ID. On a cache miss, `gix` falls back to reading from loose objects or pack files. Pack reads have a smaller internal delta-base cache that is always active.
+
+<Note>
+Enable the `cache-efficiency-debug` feature flag to measure cache hit rates. A cache that is not hit at least 50% of the time may reduce performance rather than improve it.
+</Note>
+
+## The prelude
+
+Extension traits are available by importing the prelude:
+
+```rust
+use gix::prelude::*;
+```
+
+This brings in traits that add methods to `ObjectId`, `oid`, and other types from plumbing crates, making it easier to call `gix` convenience methods on values you receive from lower-level APIs.
+
+## Working directory and worktrees
+
+```rust
+// Path to the .git directory
+let git_dir = repo.git_dir();
+
+// Path to the worktree root (None for bare repos)
+let workdir = repo.workdir();
+
+// Resolve a path relative to the worktree
+if let Some(path) = repo.workdir_path("src/main.rs") {
+    println!("{}", path.display());
+}
+```
+
+For linked worktrees (added with `git worktree add`), `repo.kind()` returns `Kind::LinkedWorkTree`, and `repo.git_dir()` points to the per-worktree git directory.

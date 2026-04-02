@@ -1,0 +1,145 @@
+---
+title: "Cloning and fetching"
+description: "Clone repositories from remote URLs and fetch updates using gix."
+---
+
+## Cloning a repository
+
+`gix::prepare_clone(url, path)` sets up a clone with a working tree. It returns a
+`clone::PrepareFetch` builder that you configure before executing the actual network
+operation.
+
+```rust
+use gix::progress::Discard;
+
+fn clone_repo(url: &str, path: &str) -> Result<gix::Repository, Box<dyn std::error::Error>> {
+    let (mut prepare, _outcome) = gix::prepare_clone(url, path)?
+        .fetch_then_checkout(Discard, &gix::interrupt::IS_INTERRUPTED)?;
+
+    let (repo, _checkout_outcome) = prepare
+        .main_worktree(Discard, &gix::interrupt::IS_INTERRUPTED)?;
+
+    Ok(repo)
+}
+```
+
+For a bare clone (no working tree):
+
+```rust
+use gix::progress::Discard;
+
+fn clone_bare(url: &str, path: &str) -> Result<gix::Repository, Box<dyn std::error::Error>> {
+    let (repo, _outcome) = gix::prepare_clone_bare(url, path)?
+        .fetch_only(Discard, &gix::interrupt::IS_INTERRUPTED)?;
+    Ok(repo)
+}
+```
+
+<Note>
+Both `gix::prepare_clone` and `gix::prepare_clone_bare` automatically enable the git
+binary's bundled configuration so that credential helpers defined in the system git
+installation are available during the fetch.
+</Note>
+
+## The PrepareFetch builder
+
+`clone::PrepareFetch` is a builder. The repository directory is created immediately on
+construction and deleted automatically if the operation fails (or if the value is
+dropped before success).
+
+Key builder methods:
+
+| Method | Description |
+|---|---|
+| `with_shallow(shallow)` | Perform a shallow clone |
+| `with_remote_name(name)` | Override the default remote name (`origin`) |
+| `with_ref_name(name)` | Check out a specific branch instead of `HEAD` |
+| `with_in_memory_config_overrides(values)` | Apply extra config before fetching |
+| `configure_remote(f)` | Customise the `Remote` before it is used |
+| `configure_connection(f)` | Customise the transport connection |
+
+## Fetch only (no checkout)
+
+Use `fetch_only` when you want the object database and refs without a working tree
+checkout. This is the underlying step that `fetch_then_checkout` calls first:
+
+```rust
+use gix::progress::Discard;
+
+fn fetch_metadata(url: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let (repo, outcome) = gix::prepare_clone(url, path)?
+        .fetch_only(Discard, &gix::interrupt::IS_INTERRUPTED)?;
+
+    println!("object hash: {:?}", repo.object_hash());
+    println!("refs fetched: {}", outcome.ref_map.mappings.len());
+    Ok(())
+}
+```
+
+## Shallow clones
+
+Pass a `remote::fetch::Shallow` value to `with_shallow`:
+
+```rust
+use gix::{progress::Discard, remote::fetch::Shallow};
+
+let (mut prepare, _) = gix::prepare_clone("https://example.com/repo.git", "/tmp/repo")?
+    .with_shallow(Shallow::DepthAtRemote(1.try_into()?))
+    .fetch_then_checkout(Discard, &gix::interrupt::IS_INTERRUPTED)?;
+
+let (repo, _) = prepare.main_worktree(Discard, &gix::interrupt::IS_INTERRUPTED)?;
+```
+
+## Fetching from an existing remote
+
+To fetch updates into an already-cloned repository:
+
+```rust
+use gix::{progress::Discard, remote::Direction};
+
+fn fetch_updates(repo_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let repo = gix::open(repo_path)?;
+    let mut remote = repo.find_remote("origin")?;
+
+    remote
+        .connect(Direction::Fetch)?
+        .prepare_fetch(Discard, Default::default())?
+        .receive(Discard, &gix::interrupt::IS_INTERRUPTED)?;
+
+    Ok(())
+}
+```
+
+## Supported transports
+
+| Scheme | Notes |
+|---|---|
+| `https://` | Requires a blocking HTTP transport feature (see below) |
+| `http://` | Requires a blocking HTTP transport feature |
+| `ssh://` | Uses the system SSH binary or `GIT_SSH_COMMAND` |
+| `git://` | Plain unauthenticated git protocol |
+| `file://` or local path | Local filesystem clone |
+
+## Feature flags for HTTP
+
+HTTP/HTTPS transport is not compiled in by default. Add one of the following to your
+`Cargo.toml`:
+
+```toml
+# curl-based (links against libcurl)
+gix = { version = "...", features = ["blocking-http-transport-curl"] }
+
+# reqwest-based (pure Rust, recommended)
+gix = { version = "...", features = ["blocking-http-transport-reqwest-rust-tls"] }
+```
+
+<Tip>
+Prefer `blocking-http-transport-reqwest-rust-tls` for new projects. It avoids a
+native dependency on libcurl and uses the system's TLS stack via rustls.
+</Tip>
+
+## Progress reporting
+
+Pass any type implementing `gix::NestedProgress` where progress is accepted. Use
+`gix::progress::Discard` to silently discard all progress events, or use a real
+progress implementation such as those from the `prodash` crate.

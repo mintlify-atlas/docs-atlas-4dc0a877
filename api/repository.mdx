@@ -1,0 +1,167 @@
+---
+title: "Repository"
+description: "The Repository struct — the central hub for all git operations in gix."
+---
+
+The `Repository` struct is your entry point into every git operation in `gix`. It holds references to the object database, reference store, and configuration, and provides methods for querying and manipulating everything in a git repository.
+
+It is `Send` but **not** `Sync` by default. Use [`into_sync()`](#thread-safety) to obtain a `ThreadSafeRepository` when you need `Sync`.
+
+## Opening and creating repositories
+
+### `gix::open(directory)`
+
+Opens an existing git repository at `directory`. Walks up to `.git` automatically if given a subdirectory.
+
+```rust
+let repo = gix::open("/path/to/repo")?;
+```
+
+### `gix::discover(directory)`
+
+Searches upward from `directory` until a git repository is found.
+
+```rust
+let repo = gix::discover("/path/to/some/subdir")?;
+```
+
+<Note>
+The discovered repository may not be configured for remote operations (authentication, etc.). For that, use `ThreadSafeRepository::discover_opts()` with `git_binary` config enabled, or `gix::open_with_environment_overrides()`.
+</Note>
+
+### `gix::open_opts(directory, options)`
+
+Like `open`, but accepts `open::Options` for fine-grained control over trust, permissions, and config loading.
+
+### `gix::init(directory)`
+
+Initializes a new repository with a working tree at `directory`.
+
+```rust
+let repo = gix::init("/tmp/new-repo")?;
+assert!(repo.git_dir().is_dir());
+assert!(repo.head()?.is_unborn());
+```
+
+### `gix::init_bare(directory)`
+
+Initializes a new bare repository (no working tree).
+
+```rust
+let repo = gix::init_bare("/tmp/new-bare.git")?;
+assert!(repo.is_bare());
+```
+
+### `gix::prepare_clone(url, path)`
+
+Creates a `clone::PrepareFetch` platform to configure and then execute a clone with a working tree.
+
+```rust
+let mut prepare = gix::prepare_clone("https://github.com/owner/repo", "/tmp/dest")?;
+let (repo, _) = prepare.fetch_then_checkout(gix::progress::Discard, &false.into())?;
+```
+
+### `gix::prepare_clone_bare(url, path)`
+
+Like `prepare_clone`, but clones a bare repository.
+
+---
+
+## HEAD accessors
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `repo.head()` | `Result<Head<'_>>` | The current HEAD reference in all its possible states (symbolic, detached, unborn). |
+| `repo.head_id()` | `Result<Id<'_>>` | Peels HEAD to its final commit object id. Fails if the repo is unborn. |
+| `repo.head_name()` | `Result<Option<FullName>>` | The symbolic branch name HEAD points to, or `None` if detached. |
+| `repo.head_commit()` | `Result<Commit<'_>>` | Fully peels HEAD to a `Commit`. Fails on unborn repos or non-commit targets. |
+| `repo.head_tree_id()` | `Result<Id<'_>>` | Peels HEAD to a commit then returns the tree id. |
+| `repo.head_tree()` | `Result<Tree<'_>>` | Peels HEAD to a commit then returns the root tree object. |
+
+```rust
+let commit = repo.head_commit()?;
+println!("HEAD message: {}", commit.message_raw()?);
+println!("HEAD branch: {}", repo.head_name()?.expect("not detached").shorten());
+```
+
+---
+
+## Repository state
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `repo.is_bare()` | `bool` | `true` if the repository has no working tree. |
+| `repo.kind()` | `repository::Kind` | `Common`, `Submodule`, or `LinkedWorkTree`. |
+| `repo.git_dir()` | `&Path` | Path to the `.git` directory (or bare repo root). |
+| `repo.workdir()` | `Option<&Path>` | The root of the working tree, or `None` for bare repos. |
+| `repo.workdir_path(rela_path)` | `Option<PathBuf>` | Joins `rela_path` with the workdir, returning `None` for bare repos. |
+| `repo.common_dir()` | `&Path` | The main git directory, relevant when inside a linked worktree. |
+| `repo.is_pristine()` | `Option<bool>` | `Some(true)` if the ref store is untouched (fresh, empty repository). |
+
+```rust
+if repo.is_bare() {
+    println!("bare repo at {}", repo.git_dir().display());
+} else {
+    println!("worktree at {}", repo.workdir().unwrap().display());
+}
+```
+
+The `repository::Kind` variants:
+
+| Variant | Description |
+|---------|-------------|
+| `Kind::Common` | An ordinary git repository. |
+| `Kind::Submodule` | A submodule whose `.git` lives in the parent's `.git/modules/`. |
+| `Kind::LinkedWorkTree` | A linked worktree whose `.git` lives in `.git/worktrees/`. |
+
+---
+
+## Thread safety
+
+`Repository` is `Send` but not `Sync`. Convert it to a `ThreadSafeRepository` to share across threads.
+
+```rust
+let thread_safe = repo.into_sync();
+
+// In each thread, create a thread-local handle:
+let local_repo = thread_safe.to_thread_local();
+```
+
+`ThreadSafeRepository` itself implements `Clone` cheaply (reference-counted internals) and exposes `to_thread_local()` to produce per-thread `Repository` instances.
+
+---
+
+## Object cache
+
+By default, no in-memory object cache is set. Enable one to speed up repeated object lookups.
+
+```rust
+// Cache up to 64 MiB of decoded objects
+repo.object_cache_size(64 * 1024 * 1024);
+
+// Only set a cache if none exists yet
+repo.object_cache_size_if_unset(16 * 1024 * 1024);
+
+// Disable the cache
+repo.object_cache_size(None);
+```
+
+The cache is a memory-capped LRU map keyed by object id. Use the `cache-efficiency-debug` feature flag to measure hit rates.
+
+---
+
+## Configuration
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `repo.config_snapshot()` | `config::Snapshot<'_>` | A read-only snapshot of the current git configuration. |
+| `repo.config_snapshot_mut()` | `config::SnapshotMut<'_>` | A mutable snapshot that is restored on drop. Useful for temporarily overriding values. |
+
+```rust
+// Temporarily override the committer name
+let mut config = repo.config_snapshot_mut();
+config.set_raw_value(
+    "user", None, "name", "Temporary Name"
+)?;
+// Config is restored when `config` is dropped
+```

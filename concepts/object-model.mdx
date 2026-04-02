@@ -1,0 +1,152 @@
+---
+title: "Object model"
+description: "Git objects in gix: commits, trees, blobs, and tags — their types and how to work with them."
+---
+
+Git stores all data as objects. Every file revision, directory snapshot, commit, and annotated tag is an object identified by the SHA-1 (or SHA-256) hash of its contents. `gix` exposes these objects through a set of Rust types that carry both the data and a reference to the originating repository.
+
+## The four object kinds
+
+| Kind   | Description |
+|--------|-------------|
+| Commit | A snapshot in history: references a tree, zero or more parent commits, author, committer, and message. |
+| Tree   | A directory listing: maps names to blobs (files) or other trees (subdirectories). |
+| Blob   | Raw file contents. No metadata — just bytes. |
+| Tag    | An annotated tag pointing at any other object, with its own message and tagger. |
+
+The `gix::object::Kind` enum (re-exported from `gix_object::Kind`) represents these four variants:
+
+```rust
+use gix::object::Kind;
+
+match obj.kind {
+    Kind::Commit => { /* ... */ }
+    Kind::Tree   => { /* ... */ }
+    Kind::Blob   => { /* ... */ }
+    Kind::Tag    => { /* ... */ }
+}
+```
+
+## Object IDs
+
+Every object is identified by an `ObjectId` — a fixed-size byte array representing a SHA-1 or SHA-256 hash. The `oid` trait provides methods common to both owned and borrowed forms:
+
+```rust
+use gix::{ObjectId, oid};
+
+let id: ObjectId = repo.head_id()?;
+
+// Display as hex
+println!("{}", id);
+
+// The null (all-zero) ID
+let null = ObjectId::null(gix::hash::Kind::Sha1);
+
+// The well-known empty tree
+let empty_tree = ObjectId::empty_tree(gix::hash::Kind::Sha1);
+```
+
+The `Id<'repo>` type is an `ObjectId` with an attached repository reference. It is returned by repository methods and provides convenience wrappers:
+
+```rust
+let id: gix::Id<'_> = repo.head_id()?;
+
+// Shorten to an unambiguous prefix (respects core.abbrev)
+let short = id.shorten()?;
+println!("{}", short); // e.g., "3189cd3"
+
+// Look up the full object
+let obj = id.object()?;
+```
+
+## Finding objects
+
+Use `Repository::find_object` to look up any object by ID:
+
+```rust
+let id = repo.head_id()?;
+let obj = repo.find_object(id)?; // gix::Object<'_>
+
+println!("kind: {:?}", obj.kind);
+```
+
+Type-specific finders are also available and return strongly typed handles:
+
+```rust
+let commit = repo.find_commit(id)?;  // gix::Commit<'_>
+let tree   = repo.find_tree(id)?;    // gix::Tree<'_>
+let blob   = repo.find_blob(id)?;    // gix::Blob<'_>
+let tag    = repo.find_tag(id)?;     // gix::Tag<'_>
+```
+
+## Attached vs detached objects
+
+Objects returned by `find_object` borrow from the `Repository` and carry a lifetime `'repo`. These are **attached** objects — they can call repository methods directly.
+
+When you need to send an object across a thread boundary or store it in a collection without holding a repository reference, detach it:
+
+```rust
+let obj: gix::Object<'_> = repo.find_object(id)?;
+
+// Detach: severs the repository reference, produces an owned value
+let detached: gix::ObjectDetached = obj.detach();
+
+// Re-attach to a repository later
+let obj = detached.attach(&repo);
+```
+
+`ObjectDetached` is `Clone` and has no lifetime parameter, making it easy to store and share.
+
+## Peeling
+
+Peeling follows indirection chains until a target kind is reached. Tag objects can point at other tags, commits, trees, or blobs; commits point to trees.
+
+```rust
+let obj = repo.find_object(id)?;
+
+// Follow tags until a commit is found
+let commit = obj.peel_to_commit()?;
+
+// Follow tags and commits until a tree is found
+let tree = obj.peel_to_tree()?;
+
+// Follow to a specific kind
+let tree = obj.peel_to_kind(gix::object::Kind::Tree)?;
+
+// Follow only tags (not commits-to-trees)
+let non_tag = obj.peel_tags_to_end()?;
+```
+
+## Decoding
+
+Objects are stored in serialized form. Call `decode()` on typed handles to parse them into structured data:
+
+```rust
+let commit = repo.head_commit()?;
+
+// Decode into gix_object::CommitRef<'_> — zero-copy, borrows from commit data
+let decoded = commit.decode()?;
+
+println!("message: {}", decoded.message);
+println!("author:  {}", decoded.author.name);
+println!("tree:    {}", decoded.tree());
+```
+
+`CommitRef`, `TreeRef`, `TagRef`, and `BlobRef` are the decoded, borrowed forms from `gix_object`. They hold references into the raw object data rather than allocating separately.
+
+For commits, you can also access fields individually without decoding the entire object:
+
+```rust
+let tree_id = commit.tree_id()?;
+let message = commit.message_raw()?;
+let author  = commit.author()?;
+```
+
+## Loose objects and pack files
+
+Internally, `gix-odb` searches two locations:
+
+- **Loose objects**: individual files under `.git/objects/`, one file per object.
+- **Pack files**: compressed archives under `.git/objects/pack/`, containing many objects in a delta-compressed format.
+
+This distinction is transparent when using `find_object`, but it affects performance. Pack file reads involve delta resolution, which is why the LRU object cache ([`Repository::object_cache_size()`](/concepts/repository-model#object-caching)) is most effective for workloads that revisit the same objects.
